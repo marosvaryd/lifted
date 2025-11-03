@@ -1,0 +1,867 @@
+/* Mobile-first base styles */
+:root {
+  --background: #0f1115;
+  --surface: #151821;
+  --text: #e6e8ef;
+  --muted: #9aa4b2;
+  --accent: #4f8cff;
+  --radius: 14px;
+  --footer-height: 64px;
+  --scrim: rgba(0, 0, 0, 0.5);
+  
+  /* Sky gradient colors (bottom, middle, top) - the background sky behind everything */
+  /* Night */
+  --sky-night-bottom: #1a1f3a;
+  --sky-night-middle: #0f1533;
+  --sky-night-top: #050815;
+  
+  /* Dawn */
+  --sky-dawn-bottom: #ffb366;
+  --sky-dawn-middle: #ff9966;
+  --sky-dawn-top: #4a5a8a;
+  
+  /* Day */
+  --sky-day-bottom: #9cc7ff;
+  --sky-day-middle: #6aa6ff;
+  --sky-day-top: #2e4ea8;
+  
+  /* Dusk */
+  --sky-dusk-bottom: #ff9966;
+  --sky-dusk-middle: #cc7a66;
+  --sky-dusk-top: #2a3a5a;
+  
+  /* Evening */
+  --sky-evening-bottom: #4a5a8a;
+  --sky-evening-middle: #2e4ea8;
+  --sky-evening-top: #1a2440;
+  
+  /* Current sky colors (updated by JavaScript) */
+  --sky-bottom: var(--sky-day-bottom);
+  --sky-middle: var(--sky-day-middle);
+  --sky-top: var(--sky-day-top);
+  
+  /* Background layer filters (updated by JavaScript based on time of day) */
+  /* These filters adjust the existing gradients in the SVG assets */
+  --bg1-filter: brightness(1) saturate(1);
+  --bg2-filter: brightness(0.9) saturate(0.95);
+  --bg3-filter: brightness(0.8) saturate(0.9);
+}
+
+/* A minimal reset tuned for mobile */
+*, *::before, *::after { box-sizing: border-box; }
+html, body { height: 100%; }
+body {
+  margin: 0;
+  font-family: "Inter", system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial, "Apple Color Emoji", "Segoe UI Emoji";
+  font-size: 16px;
+  line-height: 1.4;
+  color: var(--text);
+  background: var(--background);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
+}
+
+/* Respect device safe areas (notched phones) */
+.app-root { min-height: 100dvh; }
+
+/* Split screen halves */
+.top-half, .bottom-half {
+  width: 100%;
+  height: 50dvh;
+}
+
+/* Top: lighter blue, darkening upwards */
+.top-half {
+  padding-top: env(safe-area-inset-top);
+  padding-left: calc(env(safe-area-inset-left) + 16px);
+  padding-right: calc(env(safe-area-inset-right) + 16px);
+  position: relative; /* enable absolute positioning of balloon */
+  overflow: hidden; /* prevent scrollbars from off-screen animations */
+  background: linear-gradient(
+    to top,
+    var(--sky-bottom) 0%,
+    var(--sky-middle) 55%,
+    var(--sky-top) 100%
+  );
+}
+
+/* Parallax background layers */
+.bg-layer {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.bg-layer img {
+  position: absolute;
+  bottom: 0; /* Align to ground (bottom of top-half) */
+  left: 0;
+  width: calc(470px * var(--bg-scale, 1)); /* Artboard width scaled by config */
+  height: auto; /* Maintain aspect ratio */
+  will-change: transform;
+  /* Initial offset set via CSS variable by JavaScript for random starting positions */
+  /* The animation handles the transform, so we don't set initial transform here */
+  --bg-offset: 0px;
+  /* Aspect ratio: 470px width × 2000px height = 0.235 */
+  /* Height will be: width × (2000/470) = width × 4.255 */
+}
+
+/* BG1 extends down a bit more to touch the ground better */
+.bg-layer-1 img {
+  bottom: -10px; /* Extend slightly below to ensure ground contact */
+}
+
+/* Second image for seamless looping */
+.bg-layer img:last-child {
+  /* Position at one full width to the right of first image */
+  /* When both animate from offset to (offset - bgWidth):
+   * - First image: offset → offset - bgWidth
+   * - Second image: bgWidth + offset → offset
+   * When first resets to offset, second is at offset (ready to continue)
+   */
+  left: calc(470px * var(--bg-scale, 1));
+}
+
+/* BG3 - moves slowest, furthest back */
+.bg-layer-3 {
+  z-index: 0; /* Behind everything else */
+}
+
+.bg-layer-3 img {
+  animation: bg-scroll-3 var(--bg3-duration, 25s) linear infinite;
+  z-index: 0;
+  filter: var(--bg3-filter, brightness(1) saturate(1));
+}
+
+/* BG2 - moves slower, middle layer */
+.bg-layer-2 {
+  z-index: 1; /* Behind BG1 but in front of BG3 */
+}
+
+.bg-layer-2 img {
+  animation: bg-scroll-2 var(--bg2-duration, 15s) linear infinite;
+  z-index: 0;
+  filter: var(--bg2-filter, brightness(1) saturate(1));
+}
+
+/* BG1 - moves slower than obstacles */
+.bg-layer-1 {
+  z-index: 2; /* In front of BG2/BG3, behind obstacles (z-index: 5) */
+}
+
+.bg-layer-1 img {
+  /* Duration calculated in JavaScript based on obstacle speed (18 hours) */
+  animation: bg-scroll-1 var(--bg1-duration, 12s) linear infinite;
+  z-index: 0;
+  filter: var(--bg1-filter, brightness(1) saturate(1));
+}
+
+@keyframes bg-scroll-1 {
+  from {
+    transform: translateX(var(--bg-offset, 0px));
+  }
+  to {
+    /* Move one artboard width from the initial offset */
+    /* For seamless loop: second image starts where first ends, both move together */
+    transform: translateX(calc(var(--bg-offset, 0px) - 470px * var(--bg-scale, 1)));
+  }
+}
+
+@keyframes bg-scroll-2 {
+  from {
+    transform: translateX(var(--bg-offset, 0px));
+  }
+  to {
+    transform: translateX(calc(var(--bg-offset, 0px) - 470px * var(--bg-scale, 1)));
+  }
+}
+
+@keyframes bg-scroll-3 {
+  from {
+    transform: translateX(var(--bg-offset, 0px));
+  }
+  to {
+    transform: translateX(calc(var(--bg-offset, 0px) - 470px * var(--bg-scale, 1)));
+  }
+}
+
+
+/* Bottom: keep the dark blue from earlier */
+.bottom-half {
+  padding-top: 8px;
+  padding-bottom: 8px;
+  padding-left: calc(env(safe-area-inset-left) + 12px);
+  padding-right: calc(env(safe-area-inset-right) + 12px);
+  background: linear-gradient(180deg, var(--surface), #0f1420);
+  display: flex;
+  align-items: stretch;
+  justify-content: center;
+  height: calc(50dvh - var(--footer-height));
+  position: relative;
+}
+
+/* Tasks area */
+.tasks {
+  width: 100%;
+  max-width: 520px;
+  height: 100%;
+  margin: 0 auto;
+  padding: 56px 0 8px 0; /* room for the choose button */
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-start;
+}
+
+.tasks-title {
+  margin: 0 0 6px 0;
+  font-size: 14px;
+  font-weight: 700;
+  text-align: center;
+  color: var(--muted);
+}
+
+.tasks-list {
+  flex: 1;
+  overflow: auto; /* only the cards scroll */
+  display: grid;
+  grid-auto-rows: min-content;
+  gap: 8px;
+}
+
+.tasks-empty {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  color: var(--muted);
+  font-size: 14px;
+  font-weight: 600;
+  pointer-events: none;
+}
+
+.task-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: rgba(255,255,255,0.06);
+  box-shadow: 0 6px 16px rgba(0,0,0,0.18), inset 0 0 0 1px rgba(255,255,255,0.09);
+  cursor: pointer;
+  transition: background 0.2s ease;
+}
+.task-card:hover {
+  background: rgba(255,255,255,0.08);
+}
+.task-title {
+  flex: 1;
+  min-width: 0; /* Allow text truncation */
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+}
+.task-timer-container {
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+/* Footer */
+.app-footer {
+  height: var(--footer-height);
+  padding: 8px 16px calc(env(safe-area-inset-bottom) + 8px) 16px;
+  background: #0c0f16; /* slightly darker */
+  border-top: 1px solid rgba(255,255,255,0.06);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.footer-btn {
+  appearance: none;
+  border: none;
+  background: transparent;
+  padding: 8px;
+  border-radius: 12px;
+}
+
+/* Prominent create button */
+.footer-create-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 14px;
+  border-radius: 999px;
+  background: #a7d1ff;
+  color: #0c1b3c;
+  font-weight: 800;
+  box-shadow: 0 6px 16px rgba(0,0,0,0.25), inset 0 0 0 1px rgba(255,255,255,0.5);
+}
+.footer-create-btn .icon {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: linear-gradient(180deg, #9cc7ff, #6aa6ff);
+  box-shadow: inset 0 0 0 1px rgba(255,255,255,0.5);
+}
+
+.footer-btn .icon {
+  display: inline-block;
+  width: 24px;
+  height: 24px;
+  border-radius: 6px; /* placeholder square icon with subtle rounding */
+  background: linear-gradient(180deg, #9cc7ff, #6aa6ff);
+  box-shadow: inset 0 0 0 1px rgba(255,255,255,0.5);
+}
+
+.task-badge {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 2px 6px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 700;
+  color: #0c1b3c;
+  background: #cfe1ff;
+  vertical-align: middle;
+}
+
+/* Discrete countdown for chosen (timed) tasks */
+.task-timer {
+  display: inline-block;
+  padding: 2px 6px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 700;
+  color: #e6e8ef;
+  background: rgba(255,255,255,0.14);
+  box-shadow: inset 0 0 0 1px rgba(255,255,255,0.18);
+  vertical-align: middle;
+  pointer-events: none; /* Prevent timer from intercepting clicks */
+}
+
+.task-complete-btn {
+  appearance: none;
+  border: none;
+  border-radius: 10px;
+  padding: 10px 12px;
+  font-weight: 600;
+  color: #0c1b3c;
+  background: #9cc7ff;
+  box-shadow: 0 2px 8px rgba(0,0,0,0.15), inset 0 0 0 1px rgba(255,255,255,0.4);
+}
+
+.task-card.completed {
+  opacity: 0.55;
+}
+
+.task-card.completed .task-complete-btn,
+.task-complete-btn:disabled {
+  color: #6b7686;
+  background: #b9c6d8;
+  box-shadow: none;
+}
+
+/* Choose new task button at top center of dark area */
+.choose-btn {
+  position: absolute;
+  top: 8px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 10px 14px;
+  border: none;
+  border-radius: 999px;
+  font-weight: 700;
+  color: #0c1b3c;
+  background: #a7d1ff;
+  box-shadow: 0 2px 10px rgba(0,0,0,0.2), inset 0 0 0 1px rgba(255,255,255,0.6);
+}
+
+/* Modal */
+.modal-backdrop[hidden] { display: none !important; }
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+  background: var(--scrim);
+  display: grid;
+  place-items: center;
+  z-index: 1000;
+}
+
+/* Game over overlay */
+[data-game-over][hidden] { display: none !important; }
+.game-over {
+  position: fixed;
+  inset: 0;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+  background: rgba(0,0,0,0.6);
+  display: grid;
+  place-items: center;
+  z-index: 1100;
+}
+
+.game-over-card {
+  min-width: 220px;
+  max-width: 86vw;
+  border-radius: 14px;
+  padding: 16px 18px;
+  background: #0c0f16;
+  color: var(--text);
+  box-shadow: 0 20px 50px rgba(0,0,0,0.5), inset 0 0 0 1px rgba(255,255,255,0.08);
+  text-align: center;
+}
+
+.game-over-title { font-size: 18px; font-weight: 800; margin: 0 0 6px 0; }
+.game-over-sub { font-size: 13px; color: var(--muted); }
+
+.game-over-actions { margin-top: 12px; }
+.restart-btn {
+  appearance: none;
+  border: none;
+  padding: 10px 14px;
+  border-radius: 999px;
+  font-weight: 700;
+  color: #0c1b3c;
+  background: #a7d1ff;
+  box-shadow: 0 2px 10px rgba(0,0,0,0.2), inset 0 0 0 1px rgba(255,255,255,0.6);
+}
+
+.modal {
+  width: min(92vw, 520px);
+  max-height: 80dvh;
+  border-radius: 16px;
+  background: linear-gradient(180deg, #121621, #0c0f16);
+  box-shadow: 0 20px 50px rgba(0,0,0,0.45), inset 0 0 0 1px rgba(255,255,255,0.06);
+  color: var(--text);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.modal-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 14px 16px;
+  border-bottom: 1px solid rgba(255,255,255,0.06);
+}
+
+.modal-title { margin: 0; font-size: 16px; }
+
+.modal-close {
+  appearance: none;
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  font-size: 18px;
+  line-height: 1;
+  padding: 6px;
+  border-radius: 8px;
+}
+
+.modal-body {
+  overflow: auto;
+  padding: 12px 16px 16px 16px;
+  display: grid;
+  gap: 14px;
+}
+
+/* Create task form */
+.create-task-form {
+  display: grid;
+  gap: 10px;
+}
+.create-task-form label {
+  display: grid;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.create-task-form input[type="text"],
+.create-task-form input[type="number"],
+.create-task-form select {
+  appearance: none;
+  background: rgba(255,255,255,0.08);
+  color: var(--text);
+  border: 1px solid rgba(255,255,255,0.12);
+  border-radius: 10px;
+  padding: 10px 12px;
+  font-size: 14px;
+}
+.create-task-form input:focus,
+.create-task-form select:focus {
+  outline: none;
+  border-color: rgba(79,140,255,0.6);
+  box-shadow: 0 0 0 3px rgba(79,140,255,0.25);
+}
+.create-task-form .hint { color: var(--muted); font-size: 11px; }
+.create-task-form [hidden] { display: none !important; }
+
+/* Recurrence selectors */
+.field-label {
+  display: block;
+  font-size: 12px;
+  color: var(--muted);
+  margin-bottom: 6px;
+}
+
+.weekday-selector {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 6px;
+}
+
+.weekday-selector input[type="radio"] {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.weekday-selector label {
+  display: grid;
+  place-items: center;
+  padding: 8px 4px;
+  background: rgba(255,255,255,0.08);
+  color: var(--text);
+  border: 1px solid rgba(255,255,255,0.12);
+  border-radius: 8px;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.weekday-selector input:checked + label {
+  background: #a7d1ff;
+  color: #0c1b3c;
+  border-color: transparent;
+}
+
+.monthday-selector {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 4px;
+}
+
+.monthday-selector input[type="radio"] {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.monthday-selector label {
+  display: grid;
+  place-items: center;
+  padding: 6px 4px;
+  background: rgba(255,255,255,0.08);
+  color: var(--text);
+  border: 1px solid rgba(255,255,255,0.12);
+  border-radius: 6px;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  min-height: 32px;
+}
+
+.monthday-selector input:checked + label {
+  background: #a7d1ff;
+  color: #0c1b3c;
+  border-color: transparent;
+}
+
+.form-row { display: grid; gap: 10px; }
+@media (min-width: 420px) { .form-row { grid-template-columns: 1fr 1fr; } }
+
+/* Segmented control for type */
+.segmented { display: grid; gap: 4px; border: 0; padding: 0; }
+.segmented { grid-template-columns: repeat(4, 1fr); }
+fieldset.segmented[aria-label="Time unit"] { grid-template-columns: repeat(2, 1fr); }
+.segmented legend { font-size: 12px; color: var(--muted); margin-bottom: 6px; grid-column: 1 / -1; }
+.segmented input[type="radio"] { position: absolute; opacity: 0; pointer-events: none; }
+.segmented label {
+  display: grid; place-items: center;
+  background: rgba(255,255,255,0.05);
+  color: var(--text);
+  border: none;
+  border-radius: 20px;
+  padding: 6px 10px;
+  font-size: 12px;
+  font-weight: 500;
+  transition: background 0.2s ease, color 0.2s ease;
+}
+.segmented input:checked + label {
+  background: rgba(167, 209, 255, 0.3);
+  color: var(--text);
+  border: none;
+}
+
+.form-actions { display: flex; gap: 10px; justify-content: flex-end; margin-top: 4px; }
+
+/* Task detail modal */
+.task-detail-content {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  padding: 8px 0;
+}
+.task-detail-text {
+  font-size: 16px;
+  line-height: 1.5;
+  color: var(--text);
+  margin: 0;
+}
+.task-detail-complete {
+  align-self: flex-end;
+}
+.btn-primary {
+  appearance: none; border: 0; border-radius: 10px; padding: 10px 14px;
+  background: #a7d1ff; color: #0c1b3c; font-weight: 800;
+  box-shadow: 0 6px 16px rgba(0,0,0,0.25), inset 0 0 0 1px rgba(255,255,255,0.5);
+}
+.btn-ghost {
+  appearance: none; border: 1px solid rgba(255,255,255,0.2);
+  border-radius: 10px; padding: 10px 14px; background: transparent; color: var(--text);
+}
+
+.task-group {
+  background: rgba(255,255,255,0.04);
+  border-radius: 12px;
+  padding: 12px;
+  box-shadow: inset 0 0 0 1px rgba(255,255,255,0.06);
+}
+
+.group-title {
+  margin: 0 0 10px 0;
+  font-size: 14px;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.time-limit {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--accent);
+  background: rgba(79, 140, 255, 0.15);
+  padding: 2px 6px;
+  border-radius: 4px;
+  text-transform: none;
+  letter-spacing: normal;
+}
+
+.pool-count {
+  font-size: 11px;
+  color: var(--muted);
+  margin-left: 8px;
+}
+
+.group-list { display: grid; grid-template-columns: 1fr; gap: 8px; }
+
+.group-task {
+  appearance: none;
+  border: none;
+  padding: 10px 12px;
+  border-radius: 10px;
+  color: #0c1b3c;
+  background: #a7d1ff;
+  box-shadow: 0 2px 8px rgba(0,0,0,0.18), inset 0 0 0 1px rgba(255,255,255,0.5);
+  font-weight: 600;
+}
+
+.group-task:disabled {
+  color: #6b7686;
+  background: #b9c6d8;
+  box-shadow: none;
+  opacity: 0.7;
+}
+
+/* Missed tasks list */
+.missed-tasks-list {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 8px;
+}
+
+.missed-task-card {
+  appearance: none;
+  border: none;
+  padding: 12px 16px;
+  border-radius: 10px;
+  color: #0c1b3c;
+  background: #a7d1ff;
+  box-shadow: 0 2px 8px rgba(0,0,0,0.18), inset 0 0 0 1px rgba(255,255,255,0.5);
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+  transition: transform 0.1s ease, box-shadow 0.1s ease;
+}
+
+.missed-task-card:active {
+  transform: translateY(1px);
+  box-shadow: 0 1px 4px rgba(0,0,0,0.18), inset 0 0 0 1px rgba(255,255,255,0.5);
+}
+
+.missed-task-text {
+  font-size: 14px;
+  line-height: 1.4;
+  word-wrap: break-word;
+}
+/* Balloon box */
+/* Ensure balloon and altitude are above background layers */
+.balloon-box,
+.altitude-indicator {
+  position: relative;
+  z-index: 10;
+}
+
+.balloon-box {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  --balloon-base-width: var(--balloon-width, clamp(96px, 36vw, 220px));
+  width: calc(var(--balloon-base-width) * var(--balloon-scale, 1));
+  aspect-ratio: var(--balloon-aspect, 3 / 4); /* taller than wide */
+  position: absolute;
+  left: calc(env(safe-area-inset-left) + 16px);
+  top: 0;
+  transform: translateY(-50%);
+}
+
+.balloon-image {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: block;
+  filter: var(--balloon-filter, brightness(1) saturate(1)); /* Dynamic color filter based on time of day */
+}
+
+.balloon-dots {
+  position: absolute;
+  /* Sandbag positioning: use CSS variables for easy adjustment */
+  /* Default: right side, near bottom of basket */
+  /* To position on left: set --sandbag-right to 0 and --sandbag-left to desired offset */
+  --sandbag-right: 20px; /* Distance from right edge (0 to position on left) */
+  --sandbag-left: 35px; /* Distance from left edge (0 to position on right) */
+  --sandbag-vertical-offset: -20px; /* Distance from bottom of balloon */
+  --sandbag-spacing: 4px; /* Space between sandbags */
+  --sandbag-width: calc(7.8px * var(--balloon-scale, 1)); /* Scale with balloon */
+  --sandbag-height: calc(29.2px * var(--balloon-scale, 1)); /* Scale with balloon */
+  
+  /* Apply positioning */
+  right: var(--sandbag-right);
+  left: var(--sandbag-left);
+  bottom: var(--sandbag-vertical-offset);
+  display: flex;
+  flex-direction: row; /* Horizontal stacking */
+  gap: var(--sandbag-spacing);
+  align-items: flex-end; /* Align to bottom */
+}
+
+.balloon-sandbag {
+  width: var(--sandbag-width);
+  height: var(--sandbag-height);
+  object-fit: contain;
+  display: block;
+  cursor: pointer;
+  opacity: 0.95;
+  transition: opacity 0.2s ease;
+}
+
+.balloon-sandbag:hover {
+  opacity: 1;
+}
+
+/* Legacy dot class for backward compatibility during transition */
+.balloon-dot {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: #e6e8ef;
+  box-shadow: 0 0 0 1px rgba(0,0,0,0.25);
+  opacity: 0.9;
+}
+
+.altitude-indicator {
+  position: absolute;
+  top: calc(env(safe-area-inset-top) + 8px);
+  right: calc(env(safe-area-inset-right) + 12px);
+  padding: 4px 8px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 700;
+  color: #0c1b3c;
+  background: #cde2ff;
+  box-shadow: 0 2px 8px rgba(0,0,0,0.2), inset 0 0 0 1px rgba(255,255,255,0.6);
+}
+
+/* Ground obstacle moving right -> left along the divider */
+@keyframes obstacle-sweep {
+  from { left: calc(100% + var(--obstacle-size, 28px)); }
+  to { left: calc(-1 * var(--obstacle-size, 28px)); }
+}
+
+.ground-obstacle {
+  --obstacle-size: 28px;
+  position: absolute;
+  bottom: 0; /* sits on the ground (divider) */
+  /* Width and height are set dynamically in JavaScript based on random scaling */
+  z-index: 5; /* Above BG1 (z-index: 1) but below balloon (z-index: 10) */
+}
+
+/* Obstacle image - SVG viewBox is 0 0 129.9 255.03 (aspect ratio ~0.51) */
+.ground-obstacle .obstacle-image {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  height: 100%; /* Fill the obstacle container height */
+  width: auto; /* Maintain aspect ratio */
+  object-fit: contain;
+  display: block;
+  /* Apply dark blue UI color (#0c0f16) via filter */
+  /* Convert from #223254 to #0c0f16: darken significantly */
+  filter: brightness(0.35) saturate(0.8);
+}
+
+.ground-obstacle .label {
+  position: absolute;
+  top: 0;
+  left: 50%;
+  transform: translateX(-50%);
+  font-size: 10px;
+  color: #ffffff;
+  font-weight: 700;
+  text-align: center;
+  text-shadow: 0 1px 2px rgba(0,0,0,0.9);
+  z-index: 10;
+  pointer-events: none;
+  line-height: 1;
+  white-space: nowrap; /* Keep hours and minutes on one line */
+}
+
+.ground-obstacle .label-time {
+  margin-top: calc(-1 * var(--obstacle-label-time, 10px));
+}
+
+.ground-obstacle .label-height {
+  margin-top: calc(-1 * var(--obstacle-label-height, 32px));
+  font-size: 14px; /* Bigger than time label */
+  font-weight: 800; /* Extra bold for differentiation */
+}
+
+/* Prevent tap highlight and adjust touch behavior */
+body {
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+}
+
+

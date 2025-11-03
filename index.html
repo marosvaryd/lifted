@@ -1,0 +1,242 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <meta name="theme-color" content="#111111">
+    <title>Lifted - Mobile App</title>
+    <link rel="icon" type="image/svg+xml" href="./assets/graphics/Balloon.svg">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="./styles.css">
+  </head>
+  <body>
+    <main class="app-root" role="main" aria-label="App Root">
+      <section class="top-half" aria-label="Top half">
+        <!-- Parallax background layers -->
+        <div class="bg-layer bg-layer-3">
+          <img src="./assets/graphics/BG3.svg" alt="" aria-hidden="true">
+          <img src="./assets/graphics/BG3.svg" alt="" aria-hidden="true">
+        </div>
+        <div class="bg-layer bg-layer-2">
+          <img src="./assets/graphics/BG2.svg" alt="" aria-hidden="true">
+          <img src="./assets/graphics/BG2.svg" alt="" aria-hidden="true">
+        </div>
+        <div class="bg-layer bg-layer-1">
+          <img src="./assets/graphics/BG1.svg" alt="" aria-hidden="true">
+          <img src="./assets/graphics/BG1.svg" alt="" aria-hidden="true">
+        </div>
+        <div class="balloon-box" role="region" aria-label="Balloon" data-name="Balloon">
+          <img src="./assets/graphics/Balloon.svg" alt="Balloon" class="balloon-image">
+          <div class="balloon-dots" aria-hidden="true"></div>
+        </div>
+        <div class="altitude-indicator" aria-live="polite" aria-label="Altitude">10</div>
+      </section>
+      <section class="bottom-half" aria-label="Bottom half">
+        <button class="choose-btn" type="button" aria-label="Choose new task">Choose new task</button>
+          <div class="tasks" role="region" aria-label="Tasks">
+          <h2 class="tasks-title" aria-label="Ongoing tasks">Ongoing tasks</h2>
+          <div class="tasks-list">
+            <article class="task-card" data-task-id="demo" data-difficulty="easy" data-timeout-seconds="3600">
+              <div class="task-title">Complete this task and watch the balloon rise!</div>
+              <div class="task-timer-container"></div>
+              <button class="task-complete-btn" type="button" aria-label="Complete Complete this task and watch the balloon rise!" style="display: none;">Completed</button>
+            </article>
+          </div>
+          <div class="tasks-empty" hidden>All done!</div>
+        </div>
+      </section>
+      <footer class="app-footer" role="contentinfo" aria-label="Footer Navigation">
+        <button class="footer-btn footer-create-btn" type="button" aria-label="Create tasks">
+          <span class="icon" aria-hidden="true"></span>
+          Create tasks
+        </button>
+      </footer>
+    </main>
+
+    <!-- Task group selection modal -->
+    <div class="modal-backdrop" data-modal-backdrop hidden>
+      <div class="modal" role="dialog" aria-modal="true" aria-labelledby="taskModalTitle">
+        <header class="modal-header">
+          <h2 id="taskModalTitle" class="modal-title">Choose a task</h2>
+          <button class="modal-close" type="button" aria-label="Close">✕</button>
+        </header>
+        <div class="modal-body">
+          <section class="task-group">
+            <h3 class="group-title">Easy <span class="time-limit">1m</span> <span class="pool-count" data-pool-count="easy">(0 tasks)</span></h3>
+            <div class="group-list">
+              <button class="group-task" type="button">Easy Task</button>
+            </div>
+          </section>
+          <section class="task-group">
+            <h3 class="group-title">Medium <span class="time-limit">2m</span> <span class="pool-count" data-pool-count="medium">(0 tasks)</span></h3>
+            <div class="group-list">
+              <button class="group-task" type="button">Medium Task</button>
+            </div>
+          </section>
+          <section class="task-group">
+            <h3 class="group-title">Difficult <span class="time-limit">3m</span> <span class="pool-count" data-pool-count="difficult">(0 tasks)</span></h3>
+            <div class="group-list">
+              <button class="group-task" type="button">Difficult Task</button>
+            </div>
+          </section>
+        </div>
+      </div>
+    </div>
+
+    <!-- Task detail modal -->
+    <div class="modal-backdrop" data-task-detail-backdrop hidden>
+      <div class="modal" role="dialog" aria-modal="true" aria-labelledby="taskDetailTitle">
+        <header class="modal-header">
+          <h2 id="taskDetailTitle" class="modal-title">Task Details</h2>
+          <button class="modal-close" type="button" data-task-detail-close aria-label="Close">✕</button>
+        </header>
+        <div class="modal-body">
+          <div class="task-detail-content">
+            <p class="task-detail-text" data-task-detail-text></p>
+            <button class="btn-primary task-detail-complete" type="button" data-task-detail-complete>Completed</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Game over overlay -->
+    <div class="game-over" data-game-over hidden>
+      <div class="game-over-card" role="dialog" aria-modal="true" aria-label="Game Over">
+        <div class="game-over-title">Game Over</div>
+        <div class="game-over-sub">The balloon has landed.</div>
+        <div class="game-over-actions">
+          <button class="restart-btn" type="button" aria-label="Start over">Start over</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Create tasks modal -->
+    <div class="modal-backdrop" data-create-task-backdrop hidden>
+      <div class="modal" role="dialog" aria-modal="true" aria-labelledby="createTaskTitle">
+        <header class="modal-header">
+          <h2 id="createTaskTitle" class="modal-title">Create task</h2>
+          <button class="modal-close" type="button" data-create-task-close aria-label="Close">✕</button>
+        </header>
+        <div class="modal-body">
+          <form class="create-task-form" data-create-task-form>
+            <div class="form-step" data-step="type">
+              <fieldset class="segmented" role="radiogroup" aria-label="Task type">
+                <legend>Choose task type</legend>
+                <input type="radio" id="type-basic" name="type" value="basic" />
+                <label for="type-basic">Basic</label>
+                <input type="radio" id="type-easy" name="type" value="easy" />
+                <label for="type-easy">Easy</label>
+                <input type="radio" id="type-medium" name="type" value="medium" />
+                <label for="type-medium">Medium</label>
+                <input type="radio" id="type-difficult" name="type" value="difficult" />
+                <label for="type-difficult">Difficult</label>
+              </fieldset>
+            </div>
+
+            <div class="form-step" data-step="details" hidden>
+              <label>
+                <span>Task text</span>
+                <input type="text" name="text" required placeholder="e.g. Read 10 pages" />
+              </label>
+
+              <div data-timeout-field hidden>
+                <fieldset class="segmented" role="radiogroup" aria-label="Time unit">
+                  <legend>Time to dot</legend>
+                  <input type="radio" id="timeout-hours" name="timeout-unit" value="hours" checked />
+                  <label for="timeout-hours">Hours</label>
+                  <input type="radio" id="timeout-days" name="timeout-unit" value="days" />
+                  <label for="timeout-days">Days</label>
+                </fieldset>
+                <label>
+                  <span>Number</span>
+                  <input type="number" name="timeout-value" min="1" value="1" required />
+                </label>
+              </div>
+
+              <div data-respawn-field hidden>
+                <fieldset class="segmented" role="radiogroup" aria-label="Recurrence type">
+                  <legend>Recurrence type</legend>
+                  <input type="radio" id="recur-hours" name="recurrence-type" value="hours" required />
+                  <label for="recur-hours">Hours</label>
+                  <input type="radio" id="recur-days" name="recurrence-type" value="days" />
+                  <label for="recur-days">Days</label>
+                  <input type="radio" id="recur-weeks" name="recurrence-type" value="weeks" />
+                  <label for="recur-weeks">Weeks</label>
+                  <input type="radio" id="recur-months" name="recurrence-type" value="months" />
+                  <label for="recur-months">Months</label>
+                </fieldset>
+
+                <!-- Hours recurrence -->
+                <label data-recurrence-hours hidden>
+                  <span>Every X hours</span>
+                  <input type="number" name="hours-value" min="1" value="1" />
+                </label>
+
+                <!-- Days recurrence (always at 0:00, no input needed) -->
+                <div data-recurrence-days hidden>
+                  <small class="hint">Task will return at midnight (0:00) every day.</small>
+                </div>
+
+                <!-- Weeks recurrence -->
+                <div data-recurrence-weeks hidden>
+                  <span class="field-label">Day of week</span>
+                  <div class="weekday-selector">
+                    <input type="radio" id="week-mon" name="weekday" value="1" />
+                    <label for="week-mon">Mon</label>
+                    <input type="radio" id="week-tue" name="weekday" value="2" />
+                    <label for="week-tue">Tue</label>
+                    <input type="radio" id="week-wed" name="weekday" value="3" />
+                    <label for="week-wed">Wed</label>
+                    <input type="radio" id="week-thu" name="weekday" value="4" />
+                    <label for="week-thu">Thu</label>
+                    <input type="radio" id="week-fri" name="weekday" value="5" />
+                    <label for="week-fri">Fri</label>
+                    <input type="radio" id="week-sat" name="weekday" value="6" />
+                    <label for="week-sat">Sat</label>
+                    <input type="radio" id="week-sun" name="weekday" value="0" />
+                    <label for="week-sun">Sun</label>
+                  </div>
+                </div>
+
+                <!-- Months recurrence -->
+                <div data-recurrence-months hidden>
+                  <span class="field-label">Day of month</span>
+                  <div class="monthday-selector">
+                    <!-- Days 1-31 will be generated by JS -->
+                  </div>
+                </div>
+              </div>
+
+              <div class="form-actions">
+                <button class="btn-primary" type="submit">Add task</button>
+                <button class="btn-ghost" type="button" data-back-to-type>Back</button>
+              </div>
+            </div>
+          </form>
+        </div>
+      </div>
+    </div>
+
+    <!-- Missed tasks modal -->
+    <div class="modal-backdrop" data-missed-backdrop hidden>
+      <div class="modal" role="dialog" aria-modal="true" aria-labelledby="missedTaskTitle">
+        <header class="modal-header">
+          <h2 id="missedTaskTitle" class="modal-title">Missed tasks</h2>
+          <button class="modal-close" type="button" data-missed-close aria-label="Close">✕</button>
+        </header>
+        <div class="modal-body">
+          <div class="missed-tasks-list" data-missed-tasks-list>
+            <!-- Task cards will be dynamically added here -->
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <script src="./config.js" defer></script>
+    <script src="./app.js" defer></script>
+  </body>
+</html>
+
+
