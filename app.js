@@ -69,9 +69,37 @@
       var bg2Images = document.querySelectorAll('.bg-layer-2 img');
       var bg3Images = document.querySelectorAll('.bg-layer-3 img');
       
-      var offset1 = -Math.random() * bgWidth * 0.9;
-      var offset2 = -Math.random() * bgWidth * 0.9;
-      var offset3 = -Math.random() * bgWidth * 0.9;
+      // Try to load saved background offsets, otherwise generate random ones
+      var savedBgOffsets = null;
+      try {
+        var savedOffsets = localStorage.getItem('lifted-bg-offsets');
+        if (savedOffsets) {
+          savedBgOffsets = JSON.parse(savedOffsets);
+        }
+      } catch (e) {
+        // Ignore errors, will generate new offsets
+      }
+      
+      var offset1, offset2, offset3;
+      if (savedBgOffsets && savedBgOffsets.offset1 !== undefined) {
+        offset1 = savedBgOffsets.offset1;
+        offset2 = savedBgOffsets.offset2;
+        offset3 = savedBgOffsets.offset3;
+      } else {
+        offset1 = -Math.random() * bgWidth * 0.9;
+        offset2 = -Math.random() * bgWidth * 0.9;
+        offset3 = -Math.random() * bgWidth * 0.9;
+        // Save the offsets for future loads
+        try {
+          localStorage.setItem('lifted-bg-offsets', JSON.stringify({
+            offset1: offset1,
+            offset2: offset2,
+            offset3: offset3
+          }));
+        } catch (e) {
+          // Ignore storage errors
+        }
+      }
       
       // Apply offset directly to transform for consistent animation
       // For seamless infinite looping: both images use the SAME offset
@@ -399,16 +427,212 @@
     // Balloon position logic (20 lines, start at line 10)
     var balloonEl = document.querySelector('.balloon-box');
     var altitudeEl = document.querySelector('.altitude-indicator');
-    var currentBalloonLine = 10; // 1 (top) .. 20 (bottom)
+    var heightLinesContainer = document.querySelector('[data-height-lines]');
+    var heightLinesVisible = false;
+    var currentBalloonLine = 11; // 1 (top) .. 20 (bottom) - starts at 11 for altitude 10
     var descentTimer = null;
     var isGameOver = false;
     var balloonDotCount = 0;
-    var balloonFloatStartTime = Date.now();
+    var balloonFloatStartTime = performance.now();
+    var balloonAnimationOffset = 0; // Visual offset during task completion animation
     var taskTimeouts = new WeakMap();
     var allTimeoutIds = new Set();
     var taskIntervals = new WeakMap();
     var allIntervalIds = new Set();
     var baseRespawnTimeoutIds = new Set();
+    
+    // LocalStorage persistence
+    var STORAGE_KEY = 'lifted-game-state';
+    
+    // Map to track task cards and their saved timeout data
+    var taskCardData = new WeakMap();
+    
+    function saveGameState() {
+      try {
+        // Collect all ongoing tasks with their remaining time
+        var ongoingTasks = [];
+        if (tasksList) {
+          var cards = tasksList.querySelectorAll('.task-card');
+          cards.forEach(function(card) {
+            var data = taskCardData.get(card);
+            if (data) {
+              var now = Date.now();
+              var elapsed = now - data.startTime;
+              var remainingSeconds = Math.max(0, Math.round(data.timeoutSeconds - (elapsed / 1000)));
+              
+              ongoingTasks.push({
+                text: card.dataset.fullText || '',
+                difficulty: card.dataset.difficulty || null,
+                timeoutSeconds: data.timeoutSeconds,
+                remainingSeconds: remainingSeconds,
+                respawnSeconds: card.dataset.respawnSeconds ? parseInt(card.dataset.respawnSeconds, 10) : null,
+                recurrence: card.dataset.recurrence || null,
+                isBase: card.dataset.base === 'true'
+              });
+            } else {
+              // Task without timeout (basic task with recurrence)
+              ongoingTasks.push({
+                text: card.dataset.fullText || '',
+                difficulty: card.dataset.difficulty || null,
+                timeoutSeconds: null,
+                remainingSeconds: null,
+                respawnSeconds: card.dataset.respawnSeconds ? parseInt(card.dataset.respawnSeconds, 10) : null,
+                recurrence: card.dataset.recurrence || null,
+                isBase: card.dataset.base === 'true'
+              });
+            }
+          });
+        }
+        
+        // Collect all sandbags
+        var sandbags = [];
+        var dotsContainer = balloonEl ? balloonEl.querySelector('.balloon-dots') : null;
+        if (dotsContainer) {
+          var sandbagEls = dotsContainer.querySelectorAll('.balloon-sandbag, .balloon-dot');
+          sandbagEls.forEach(function(sandbag) {
+            sandbags.push({
+              label: sandbag.dataset.label || '',
+              difficulty: sandbag.dataset.difficulty || '',
+              id: sandbag.dataset.sandbagId || ''
+            });
+          });
+        }
+        
+        // Get obstacle spawn time if available
+        var nextObstacleSpawnTime = null;
+        if (obstacleSpawnState && obstacleSpawnState.getNextSpawnTime) {
+          nextObstacleSpawnTime = obstacleSpawnState.getNextSpawnTime();
+        }
+        
+        // Get current obstacles on screen
+        var currentObstacles = [];
+        var now = Date.now();
+        if (obstacleSpawnState && obstacleSpawnState.getCurrentObstacles) {
+          try {
+            var obstacles = obstacleSpawnState.getCurrentObstacles();
+            if (obstacles && obstacles.length > 0) {
+              obstacles.forEach(function(obstacle) {
+                if (obstacle && obstacle.parentNode && obstacle.isConnected) {
+                  try {
+                    // Get arrival time from obstacle dataset
+                    var arrivalTime = obstacle.dataset.arrivalTime ? parseInt(obstacle.dataset.arrivalTime, 10) : null;
+                    
+                    // Skip obstacles that have already passed (arrived)
+                    if (!arrivalTime || arrivalTime <= now) {
+                      return; // Don't save obstacles that have already passed
+                    }
+                    
+                    // Get height and width
+                    var height = parseFloat(obstacle.style.height) || 0;
+                    var width = parseFloat(obstacle.style.width) || 0;
+                    
+                    // Get height in game units (saved on obstacle)
+                    var heightGameUnits = obstacle.dataset.heightGameUnits ? parseInt(obstacle.dataset.heightGameUnits, 10) : null;
+                    if (!heightGameUnits) {
+                      // Fallback: calculate from pixel height
+                      var topHalfHeight = document.querySelector('.top-half').clientHeight;
+                      heightGameUnits = Math.round((height / topHalfHeight) * 20);
+                    }
+                    
+                    if (heightGameUnits > 0 && width > 0 && arrivalTime > now) {
+                      currentObstacles.push({
+                        arrivalTime: arrivalTime,
+                        height: heightGameUnits, // Save in game units
+                        width: width
+                      });
+                    }
+                  } catch (e) {
+                    console.warn('Error saving obstacle data:', e);
+                  }
+                }
+              });
+            }
+          } catch (e) {
+            console.warn('Error getting current obstacles:', e);
+          }
+        }
+        
+        // Check if demo task has been completed (check localStorage)
+        var demoTaskDone = localStorage.getItem('lifted-demo-task-done') === 'true';
+        
+        var gameState = {
+          version: 1,
+          timestamp: Date.now(),
+          currentBalloonLine: currentBalloonLine,
+          balloonDotCount: balloonDotCount,
+          isGameOver: isGameOver,
+          taskPools: taskPools,
+          ongoingTasks: ongoingTasks,
+          sandbags: sandbags,
+          nextObstacleSpawnTime: nextObstacleSpawnTime,
+          currentObstacles: currentObstacles,
+          demoTaskDone: demoTaskDone
+        };
+        
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(gameState));
+      } catch (e) {
+        console.warn('Failed to save game state:', e);
+      }
+    }
+    
+    function loadGameState() {
+      try {
+        var saved = localStorage.getItem(STORAGE_KEY);
+        if (!saved) return null;
+        
+        var gameState = JSON.parse(saved);
+        if (!gameState || !gameState.version) return null;
+        
+        // Calculate elapsed time since last save
+        var elapsed = Date.now() - gameState.timestamp;
+        var elapsedHours = elapsed / (60 * 60 * 1000);
+        
+        // Advance balloon position based on elapsed time
+        var hours24 = 24 * 60 * 60 * 1000;
+        var baseRate = 4 / hours24; // 4 lines per 24 hours
+        var sandbagPenalty = (gameState.balloonDotCount || 0) * (1 / hours24);
+        var totalRate = baseRate + sandbagPenalty;
+        var lineAdvancement = elapsed * totalRate;
+        
+        var newBalloonLine = (gameState.currentBalloonLine || 10) + lineAdvancement;
+        newBalloonLine = clampLine(newBalloonLine);
+        
+        // If balloon reached ground, game is over
+        if (newBalloonLine >= 20) {
+          gameState.isGameOver = true;
+          newBalloonLine = 20;
+        }
+        
+        // Adjust nextObstacleSpawnTime for elapsed time
+        var adjustedNextSpawnTime = null;
+        if (gameState.nextObstacleSpawnTime) {
+          // nextObstacleSpawnTime was an absolute timestamp when saved
+          // Adjust it by elapsed time: if it was X seconds in the future from save time,
+          // it should still be X seconds in the future from now (unless it's already past)
+          adjustedNextSpawnTime = gameState.nextObstacleSpawnTime + elapsed;
+          // If it's in the past, set to now (spawn immediately)
+          if (adjustedNextSpawnTime < Date.now()) {
+            adjustedNextSpawnTime = Date.now();
+          }
+        }
+        
+        return {
+          currentBalloonLine: newBalloonLine,
+          balloonDotCount: gameState.balloonDotCount || 0,
+          isGameOver: gameState.isGameOver || false,
+          taskPools: gameState.taskPools || { easy: [], medium: [], difficult: [] },
+          ongoingTasks: gameState.ongoingTasks || [],
+          sandbags: gameState.sandbags || [],
+          nextObstacleSpawnTime: adjustedNextSpawnTime,
+          currentObstacles: gameState.currentObstacles || [],
+          demoTaskDone: gameState.demoTaskDone || false,
+          elapsedMs: elapsed
+        };
+      } catch (e) {
+        console.warn('Failed to load game state:', e);
+        return null;
+      }
+    }
 
     function clampLine(line) {
       if (line < 1) return 1;
@@ -416,37 +640,115 @@
       return line;
     }
 
+    // Cache balloon size to avoid recalculating every frame
+    // Use viewport-based sizing (original size)
+    function updateBalloonSize() {
+      if (!balloonEl) return;
+      // Balloon size is set via CSS (clamp(96px, 36vw, 220px) width, 3:4 aspect ratio)
+      // No need to set size in JavaScript - CSS handles it
+    }
+    
     function updateBalloonPosition() {
       if (!balloonEl) return;
       var topHalf = document.querySelector('.top-half');
       if (!topHalf) return;
       var containerHeight = topHalf.clientHeight;
-      var balloonHeight = balloonEl.offsetHeight || 0;
-      var halfBalloon = balloonHeight / 2;
-      var topMarginPx = 6; // leave a little space from very top
-      var bottomMarginPx = 0; // bottom can touch the divider
-
-      var minCenter = topMarginPx + halfBalloon; // highest center
-      var maxCenter = Math.max(minCenter, containerHeight - bottomMarginPx - halfBalloon); // lowest center
 
       // Altitude: ground (0) when line==20; top (20) when line==1
-      var altitude = (currentBalloonLine >= 20) ? 0 : (21 - currentBalloonLine);
+      // Use visual line (currentBalloonLine + animation offset) for positioning
+      var visualLine = currentBalloonLine + balloonAnimationOffset;
+      var altitude = (visualLine >= 20) ? 0 : (21 - visualLine);
       if (altitude < 0) altitude = 0; if (altitude > 20) altitude = 20;
 
-      // Map altitude linearly to center position (0 -> maxCenter, 20 -> minCenter)
-      var t = altitude / 20;
-      var centerY = maxCenter - (maxCenter - minCenter) * t;
+      // Map altitude to bottom position (bottom of balloon represents altitude)
+      // Height 0 = bottom of container, Height 20 = 10% from top
+      // Position from top: containerHeight - (altitude / 20 * containerHeight * 0.9)
+      var bottomY = containerHeight - (altitude / 20 * containerHeight * 0.9);
+      
+      // Get actual balloon height for positioning
+      var balloonActualHeight = balloonEl.offsetHeight || 0;
+      
+      // Position balloon so its bottom is at bottomY
+      // Using bottom positioning: bottom = containerHeight - bottomY
+      var balloonBottom = containerHeight - bottomY;
 
       // Add subtle floating movement (gentle up and down bob)
+      // Use performance.now() for smoother animation timing
       var floatSpeed = 0.0008; // Speed of floating (radians per ms)
       var floatAmplitude = 4; // Maximum vertical movement in pixels
-      var elapsed = Date.now() - balloonFloatStartTime;
+      var elapsed = performance.now() - balloonFloatStartTime;
       var floatOffset = Math.sin(elapsed * floatSpeed) * floatAmplitude;
 
-      // Use transform for smooth movement instead of changing CSS custom property
-      balloonEl.style.transform = 'translateY(-50%) translateY(' + (centerY + floatOffset) + 'px)';
+      // Position balloon base from bottom, apply floating via transform for smoothness
+      balloonEl.style.bottom = balloonBottom + 'px';
+      balloonEl.style.transform = 'translateY(' + (-floatOffset) + 'px)'; // Negative to move up when sin is positive
+      
       if (altitudeEl) altitudeEl.textContent = String(Math.round(altitude));
     }
+    
+    // Create height reference lines (0-20)
+    function createHeightLines() {
+      if (!heightLinesContainer) return;
+      var topHalfEl = document.querySelector('.top-half');
+      if (!topHalfEl) return;
+      
+      heightLinesContainer.innerHTML = '';
+      var containerHeight = topHalfEl.clientHeight;
+      
+      // Create lines for heights 0-20
+      // Height 0 = bottom of container (ground), Height 20 = at 10% from top (where 18 was)
+      // This makes heights denser - height 20 is at the position where 18 was before
+      // Height 20 should be at: containerHeight - (18/20 * containerHeight) = containerHeight * 0.1 from top
+      // So the range 0-20 maps to containerHeight * 0.9 pixels
+      for (var i = 0; i <= 20; i++) {
+        var line = document.createElement('div');
+        line.className = 'height-reference-line';
+        
+        // Calculate Y position from top: height 0 = bottom, height 20 = 10% from top
+        // Position from top: containerHeight - (i / 20 * containerHeight * 0.9)
+        // This compresses the heights so 20 is where 18 was
+        var yPosition = containerHeight - (i / 20 * containerHeight * 0.9);
+        
+        line.style.top = yPosition + 'px';
+        heightLinesContainer.appendChild(line);
+        
+        // Add label
+        var label = document.createElement('span');
+        label.className = 'height-reference-label';
+        label.textContent = String(i);
+        label.style.top = yPosition + 'px';
+        heightLinesContainer.appendChild(label);
+      }
+    }
+    
+    // Toggle height lines visibility
+    function toggleHeightLines() {
+      heightLinesVisible = !heightLinesVisible;
+      if (heightLinesContainer) {
+        heightLinesContainer.hidden = !heightLinesVisible;
+        heightLinesContainer.setAttribute('aria-hidden', !heightLinesVisible);
+      }
+      // Update lines position when toggled
+      if (heightLinesVisible) {
+        createHeightLines();
+      }
+    }
+    
+    // Add click handler to altitude indicator
+    if (altitudeEl) {
+      altitudeEl.addEventListener('click', toggleHeightLines);
+    }
+    
+    // Update height lines on window resize
+    var resizeTimeout;
+    window.addEventListener('resize', function() {
+      clearTimeout(resizeTimeout);
+      resizeTimeout = setTimeout(function() {
+        if (heightLinesVisible) {
+          createHeightLines();
+        }
+      }, 100);
+    });
 
     updateBalloonPosition();
 
@@ -503,13 +805,6 @@
     }
 
     function resetGame() {
-      isGameOver = false;
-      currentBalloonLine = 10;
-      balloonDotCount = 0;
-      // Restart obstacle spawning
-      if (obstacleSpawnState) {
-        obstacleSpawnState.start();
-      }
       // Clear all pending timeouts for chosen tasks
       allTimeoutIds.forEach(function(id){ clearTimeout(id); });
       allTimeoutIds.clear();
@@ -535,35 +830,37 @@
         document.querySelector('[data-create-task-backdrop]')
       ];
       overlays.forEach(function(el){ if (el) el.hidden = true; });
-      // Reset tasks list to defaults
+      // Clear tasks list
       var tl = document.querySelector('.tasks-list');
       if (tl) {
         tl.innerHTML = '';
-        // Recreate demo task
-        var demoCard = document.createElement('article');
-        demoCard.className = 'task-card';
+      }
+      
+      // Stop current descent and restart
+      if (descentTimer) {
+        clearInterval(descentTimer);
+        descentTimer = null;
+      }
+      
+      // Reset to defaults
+      isGameOver = false;
+      currentBalloonLine = 11; // Altitude 10
+      balloonDotCount = 0;
+      
+      // Recreate demo task only if it hasn't been completed
+      // First clear any existing demo task from HTML
+      if (tl) {
+        var existingDemo = tl.querySelector('[data-task-id="demo"]');
+        if (existingDemo) {
+          existingDemo.remove();
+        }
+      }
+      
+      var demoTaskDone = localStorage.getItem('lifted-demo-task-done') === 'true';
+      if (tl && !demoTaskDone) {
+        var demoCard = createTaskCard('Complete this task and watch the balloon rise!', 'easy', null, null);
         demoCard.dataset.taskId = 'demo';
-        demoCard.dataset.difficulty = 'easy';
         demoCard.dataset.timeoutSeconds = '3600';
-        demoCard.dataset.fullText = 'Complete this task and watch the balloon rise!';
-        
-        var title = document.createElement('div');
-        title.className = 'task-title';
-        title.textContent = 'Complete this...'; // Truncated for display
-        
-        var timerContainer = document.createElement('div');
-        timerContainer.className = 'task-timer-container';
-        
-        var btn = document.createElement('button');
-        btn.className = 'task-complete-btn';
-        btn.type = 'button';
-        btn.setAttribute('aria-label', 'Complete Complete this task and watch the balloon rise!');
-        btn.textContent = 'Completed';
-        btn.style.display = 'none';
-        
-        demoCard.appendChild(title);
-        demoCard.appendChild(timerContainer);
-        demoCard.appendChild(btn);
         tl.appendChild(demoCard);
         
         // Initialize the demo task with timeout timer
@@ -571,6 +868,7 @@
         var remaining = timeoutSeconds;
         var dotsContainer = balloonEl ? balloonEl.querySelector('.balloon-dots') : null;
         
+        var timerContainer = demoCard.querySelector('.task-timer-container');
         var timer = document.createElement('span');
         timer.className = 'task-timer';
         timer.setAttribute('aria-hidden', 'true');
@@ -586,6 +884,13 @@
         };
         timer.textContent = fmt(remaining);
         timerContainer.appendChild(timer);
+        
+        // Track task data for persistence
+        taskCardData.set(demoCard, {
+          startTime: Date.now(),
+          timeoutSeconds: timeoutSeconds
+        });
+        
         var iid = setInterval(function(){
           remaining -= 1;
           if (remaining >= 0) timer.textContent = fmt(remaining);
@@ -594,38 +899,242 @@
         taskIntervals.set(demoCard, iid);
         allIntervalIds.add(iid);
         
-        // Set timeout to add dot and remove card
+        // Set timeout to add sandbag and remove card
         var fullText = 'Complete this task and watch the balloon rise!';
         var difficulty = 'easy';
         var tid = setTimeout(function(){
           if (demoCard.isConnected) {
+            // Mark demo task as done when it times out
+            localStorage.setItem('lifted-demo-task-done', 'true');
             demoCard.remove();
             if (dotsContainer) {
-              var dot = document.createElement('span');
-              dot.className = 'balloon-dot';
-              dot.dataset.label = fullText;
-              if (difficulty) dot.dataset.difficulty = difficulty;
-              dotsContainer.appendChild(dot);
+              var sandbag = document.createElement('img');
+              sandbag.className = 'balloon-sandbag';
+              sandbag.src = './assets/graphics/Sandbag.svg';
+              sandbag.alt = '';
+              sandbag.setAttribute('aria-hidden', 'true');
+              sandbag.dataset.label = fullText;
+              if (difficulty) sandbag.dataset.difficulty = difficulty;
+              sandbag.dataset.sandbagId = 'sandbag-' + Date.now() + '-' + Math.random().toString(36).substr(2, 9);
+              dotsContainer.appendChild(sandbag);
             }
             balloonDotCount += 1;
+            saveGameState();
           }
         }, timeoutSeconds * 1000);
         taskTimeouts.set(demoCard, tid);
         allTimeoutIds.add(tid);
       }
-      // Stop current descent and restart
-      if (descentTimer) {
-        clearInterval(descentTimer);
-        descentTimer = null;
-      }
+      
       updateBalloonPosition();
       var overlay = document.querySelector('[data-game-over]');
       if (overlay) overlay.hidden = true;
+      
+      // Restart obstacle spawning
+      if (obstacleSpawnState) {
+        obstacleSpawnState.start();
+      }
+      
       restartDescent();
+      saveGameState();
+    }
+    
+    // Function to restore game state on load
+    function restoreGameState(savedState) {
+      if (!savedState) return false;
+      
+      // Restore basic state
+      currentBalloonLine = savedState.currentBalloonLine || 10;
+      balloonDotCount = savedState.balloonDotCount || 0;
+      isGameOver = savedState.isGameOver || false;
+      taskPools = savedState.taskPools || { easy: [], medium: [], difficult: [] };
+      
+      // Restore sandbags
+      var dotsContainer = balloonEl ? balloonEl.querySelector('.balloon-dots') : null;
+      if (dotsContainer && savedState.sandbags) {
+        savedState.sandbags.forEach(function(sandbagData) {
+          var sandbag = document.createElement('img');
+          sandbag.className = 'balloon-sandbag';
+          sandbag.src = './assets/graphics/Sandbag.svg';
+          sandbag.alt = '';
+          sandbag.setAttribute('aria-hidden', 'true');
+          sandbag.dataset.label = sandbagData.label || '';
+          if (sandbagData.difficulty) sandbag.dataset.difficulty = sandbagData.difficulty;
+          sandbag.dataset.sandbagId = sandbagData.id || ('sandbag-' + Date.now() + '-' + Math.random().toString(36).substr(2, 9));
+          dotsContainer.appendChild(sandbag);
+        });
+      }
+      
+      // Restore ongoing tasks
+      var tl = document.querySelector('.tasks-list');
+      if (tl) {
+        // Clear any existing tasks from HTML (including demo task)
+        tl.innerHTML = '';
+        
+        if (savedState.ongoingTasks) {
+          // Check if demo task is done
+          var demoTaskDone = savedState.demoTaskDone || localStorage.getItem('lifted-demo-task-done') === 'true';
+          
+          savedState.ongoingTasks.forEach(function(taskData) {
+          // Skip tasks without text (empty tasks)
+          if (!taskData.text || taskData.text.trim() === '') {
+            return;
+          }
+          
+          // Skip demo task if it's already done
+          if (taskData.text === 'Complete this task and watch the balloon rise!' && demoTaskDone) {
+            return;
+          }
+          
+          var elapsedSeconds = savedState.elapsedMs ? Math.floor(savedState.elapsedMs / 1000) : 0;
+          
+          // Calculate remaining time after elapsed time
+          var remainingSeconds = taskData.timeoutSeconds !== null && taskData.timeoutSeconds !== undefined
+            ? Math.max(0, (taskData.remainingSeconds || taskData.timeoutSeconds) - elapsedSeconds)
+            : null;
+          
+          // Parse recurrence info
+          var recurrenceInfo = null;
+          if (taskData.recurrence) {
+            try {
+              recurrenceInfo = JSON.parse(taskData.recurrence);
+            } catch (e) {
+              recurrenceInfo = null;
+            }
+          }
+          
+          var card = createTaskCard(taskData.text, taskData.difficulty, taskData.respawnSeconds, recurrenceInfo);
+          if (taskData.isBase) card.dataset.base = 'true';
+          if (taskData.respawnSeconds) card.dataset.respawnSeconds = String(taskData.respawnSeconds);
+          tl.appendChild(card);
+          
+          // If task has timeout, set up timer
+          if (remainingSeconds !== null && remainingSeconds > 0) {
+            var timerContainer = card.querySelector('.task-timer-container');
+            var remaining = remainingSeconds;
+            var fmt = function(s){
+              var days = Math.floor(s / 86400);
+              var hours = Math.floor((s % 86400) / 3600);
+              var minutes = Math.floor((s % 3600) / 60);
+              var parts = [];
+              if (days > 0) parts.push(days + 'd');
+              parts.push(hours + 'h');
+              parts.push(minutes + 'm');
+              return parts.join(' ');
+            };
+            var timer = document.createElement('span');
+            timer.className = 'task-timer';
+            timer.setAttribute('aria-hidden', 'true');
+            timer.textContent = fmt(remaining);
+            timerContainer.appendChild(timer);
+            
+            // Track task data for persistence
+            taskCardData.set(card, {
+              startTime: Date.now() - (savedState.elapsedMs || 0),
+              timeoutSeconds: taskData.timeoutSeconds
+            });
+            
+            var iid = setInterval(function(){
+              remaining -= 1;
+              if (remaining >= 0) timer.textContent = fmt(remaining);
+              if (remaining <= 0) { clearInterval(iid); allIntervalIds.delete(iid); taskIntervals.delete(card); }
+            }, 1000);
+            taskIntervals.set(card, iid);
+            allIntervalIds.add(iid);
+            
+            // Set timeout to add sandbag
+            var dotsContainer = balloonEl ? balloonEl.querySelector('.balloon-dots') : null;
+            var tid = setTimeout(function(){
+              if (card.isConnected) {
+                card.remove();
+                updateTasksEmptyState();
+                if (dotsContainer) {
+                  var sandbag = document.createElement('img');
+                  sandbag.className = 'balloon-sandbag';
+                  sandbag.src = './assets/graphics/Sandbag.svg';
+                  sandbag.alt = '';
+                  sandbag.setAttribute('aria-hidden', 'true');
+                  sandbag.dataset.label = taskData.text;
+                  if (taskData.difficulty) sandbag.dataset.difficulty = taskData.difficulty;
+                  sandbag.dataset.sandbagId = 'sandbag-' + Date.now() + '-' + Math.random().toString(36).substr(2, 9);
+                  dotsContainer.appendChild(sandbag);
+                }
+                balloonDotCount += 1;
+                saveGameState();
+              }
+            }, remainingSeconds * 1000);
+            taskTimeouts.set(card, tid);
+            allTimeoutIds.add(tid);
+          } else if (remainingSeconds === 0 || (taskData.timeoutSeconds !== null && remainingSeconds === null)) {
+            // Task should have already timed out - add sandbag immediately
+            var dotsContainer = balloonEl ? balloonEl.querySelector('.balloon-dots') : null;
+            if (dotsContainer) {
+              var sandbag = document.createElement('img');
+              sandbag.className = 'balloon-sandbag';
+              sandbag.src = './assets/graphics/Sandbag.svg';
+              sandbag.alt = '';
+              sandbag.setAttribute('aria-hidden', 'true');
+              sandbag.dataset.label = taskData.text;
+              if (taskData.difficulty) sandbag.dataset.difficulty = taskData.difficulty;
+              sandbag.dataset.sandbagId = 'sandbag-' + Date.now() + '-' + Math.random().toString(36).substr(2, 9);
+              dotsContainer.appendChild(sandbag);
+            }
+            balloonDotCount += 1;
+            card.remove();
+          }
+        });
+        }
+      }
+      
+      // Also check if demo task is done and remove it from HTML if present
+      // (Already cleared above, but double-check for safety)
+      var demoTaskDone = savedState.demoTaskDone || localStorage.getItem('lifted-demo-task-done') === 'true';
+      if (demoTaskDone && tl) {
+        var htmlDemoTask = tl.querySelector('[data-task-id="demo"]');
+        if (htmlDemoTask) {
+          htmlDemoTask.remove();
+        }
+      }
+      
+      updateTasksEmptyState();
+      updateBalloonPosition();
+      
+      // Show game over overlay if needed
+      if (isGameOver) {
+        var overlay = document.querySelector('[data-game-over]');
+        if (overlay) overlay.hidden = false;
+        if (obstacleSpawnState) {
+          obstacleSpawnState.stop();
+        }
+      } else {
+        // Restart obstacle spawning
+        if (obstacleSpawnState) {
+          // First restore any obstacles that were on screen (before resuming spawn schedule)
+          if (savedState.currentObstacles && Array.isArray(savedState.currentObstacles) && savedState.currentObstacles.length > 0) {
+            if (obstacleSpawnState.restoreObstacles) {
+              obstacleSpawnState.restoreObstacles(savedState.currentObstacles, savedState.elapsedMs || 0);
+            }
+          }
+          
+          // If we have a saved spawn time, resume instead of starting fresh
+          if (savedState.nextObstacleSpawnTime && obstacleSpawnState.resume) {
+            obstacleSpawnState.resume(savedState.nextObstacleSpawnTime);
+          } else {
+            obstacleSpawnState.start();
+          }
+        }
+        restartDescent();
+      }
+      
+      return true;
     }
 
-    // Constant descent: +1 line (down) every 10 seconds
-    restartDescent();
+    // Save game state periodically (every 30 seconds)
+    setInterval(function() {
+      if (!isGameOver) {
+        saveGameState();
+      }
+    }, 30000);
 
     // Collision detection with ground obstacles
     function checkCollision() {
@@ -680,24 +1189,63 @@
       
       var obstacles = [];
       var nextSpawnTime = 0;
-      var baseInterval = 3000; // 3 seconds base
-      var randomRange = 4000; // ±2 seconds random
+      // Spawning intervals: minimum 2 hours, random additional time
+      var minIntervalHours = 2; // Minimum 2 hours between obstacles
+      var minIntervalMs = minIntervalHours * 60 * 60 * 1000;
+      var maxAdditionalHours = 4; // Up to 4 additional hours randomly
+      var maxAdditionalMs = maxAdditionalHours * 60 * 60 * 1000;
       var isRunning = false;
       
-      function createObstacle(initialProgress) {
-        // initialProgress: 0-1, where 0 = starting position, 1 = finished
-        // If undefined, obstacle starts normally
+      function createObstacle(arrivalTime, savedHeight, savedWidth) {
+        // arrivalTime: timestamp when obstacle will reach balloon's horizontal position
+        // If undefined, calculate from current spawn time
+        // savedHeight, savedWidth: optional saved dimensions
         var obstacle = document.createElement('div');
         obstacle.className = 'ground-obstacle';
+
+        // Use saved dimensions if provided, otherwise random size in game units
+        var heightGameUnits, width;
+        var heightPx;
+        if (savedHeight && savedWidth) {
+          // Saved dimensions are in game units
+          heightGameUnits = savedHeight;
+          width = savedWidth;
+        } else {
+          // Generate random height in game units (1-10)
+          // 4-8 more probable, below 4 and above 8 less probable
+          var rand = Math.random();
+          if (rand < 0.6) {
+            // 60% chance: 4-8 (more probable)
+            heightGameUnits = Math.floor(4 + Math.random() * 5); // 4, 5, 6, 7, or 8
+          } else if (rand < 0.8) {
+            // 20% chance: 1-3 (less probable)
+            heightGameUnits = Math.floor(1 + Math.random() * 3); // 1, 2, or 3
+          } else {
+            // 20% chance: 9-10 (less probable)
+            heightGameUnits = Math.floor(9 + Math.random() * 2); // 9 or 10
+          }
+          
+          // Convert game units to pixels
+          // Height range 0-20 maps to 90% of container height (height 20 is where 18 was)
+          var topHalfHeight = topHalf.clientHeight;
+          heightPx = Math.round((heightGameUnits / 20) * topHalfHeight * 0.9);
+          // Width calculated from SVG aspect ratio (129.9 / 255.03 ≈ 0.51)
+          width = Math.round(heightPx * 0.51);
+        }
         
-        // Random size - higher obstacles on average
-        var baseSize = 28;
-        var scale = (Math.random() < 0.3) ? (1 + Math.random()) : (2 + Math.random() * 2);
-        var height = Math.max(1, Math.round(baseSize * scale));
-        obstacle.style.height = height + 'px';
-        // Width calculated from SVG aspect ratio (129.9 / 255.03 ≈ 0.51)
-        var width = Math.round(height * 0.51);
+        // If we have saved dimensions, convert game units to pixels
+        // Height range 0-20 maps to 90% of container height (height 20 is where 18 was)
+        if (savedHeight && savedWidth) {
+          var topHalfHeight = topHalf.clientHeight;
+          heightPx = Math.round((heightGameUnits / 20) * topHalfHeight * 0.9);
+        }
+        
+        obstacle.style.height = heightPx + 'px';
         obstacle.style.width = width + 'px';
+        obstacle.dataset.heightGameUnits = String(heightGameUnits);
+        
+        // Store arrival time on obstacle for saving
+        obstacle.dataset.arrivalTime = arrivalTime ? String(arrivalTime) : '';
         
         // Add obstacle image instead of placeholder shape
         var obstacleImg = document.createElement('img');
@@ -715,42 +1263,102 @@
 
         var heightLabel = document.createElement('span');
         heightLabel.className = 'label label-height';
-        heightLabel.textContent = String(Math.round((height / topHalf.clientHeight) * 20));
+        heightLabel.textContent = String(heightGameUnits);
         obstacle.appendChild(heightLabel);
 
-        // Calculate animation duration: obstacle should take 18 hours to cross screen
-        // Distance: from right edge (100% + obstacle width) to left edge (-obstacle width)
-        // Total distance = screen width + 2 * obstacle width
+        // Calculate animation: obstacle should take exactly 18 hours from visible to balloon
+        // Distance: from right edge of screen (where obstacle becomes visible) to balloon
         var screenWidth = window.innerWidth;
         var obstacleWidth = width; // Use the calculated obstacle width
-        var totalDistance = screenWidth + (obstacleWidth * 2);
-        // 18 hours = 18 * 60 * 60 * 1000 = 64,800,000 ms
         var hours18 = 18 * 60 * 60 * 1000; // 18 hours in milliseconds
-        // Calculate duration: time = distance / speed, but we want time = 18 hours
-        // So we calculate: duration = (totalDistance / screenWidth) * hours18
-        // Actually simpler: if obstacle travels screenWidth in 18 hours, and total distance is screenWidth + 2*obstacleWidth
-        // Then duration = hours18 * (totalDistance / screenWidth)
-        var fullDuration = Math.round(hours18 * (totalDistance / screenWidth));
         
-        if (initialProgress !== undefined && initialProgress > 0) {
-          // Obstacle is already partway through its journey
-          // Use negative animation-delay to jump into the animation at the progress point
-          // The animation will continue from that point for the remaining duration
-          var remainingDuration = Math.round(fullDuration * (1 - initialProgress));
-          var delayMs = Math.round(fullDuration * initialProgress);
-          obstacle.style.animation = 'obstacle-sweep ' + fullDuration + 'ms linear';
-          obstacle.style.animationDelay = '-' + delayMs + 'ms';
-          // Start position is handled by the keyframe animation
-          obstacle.style.left = '100%';
+        // Calculate spawn time and arrival time
+        var spawnTime = Date.now();
+        var calculatedArrivalTime;
+        var distanceToBalloon;
+        var fullDuration;
+        
+        if (arrivalTime) {
+          // Obstacle is being restored - use saved arrival time
+          calculatedArrivalTime = arrivalTime;
+          
+          // Calculate distance based on saved arrival time
+          // We need to know where balloon was when obstacle was created
+          // For restored obstacles, we'll calculate based on current balloon position
+          if (!balloonEl) {
+            // Fallback if balloon not found
+            distanceToBalloon = screenWidth;
+            fullDuration = hours18;
+          } else {
+            var balloonRect = balloonEl.getBoundingClientRect();
+            var balloonLeft = balloonRect.left;
+            // Distance from right edge (where obstacle becomes visible) to balloon
+            distanceToBalloon = screenWidth - balloonLeft;
+            fullDuration = hours18; // Always exactly 18 hours
+          }
+          
+          var timeUntilArrival = arrivalTime - spawnTime;
+          var progress = 1 - (timeUntilArrival / fullDuration);
+          progress = Math.max(0, Math.min(1, progress));
+          
+          if (progress > 0 && progress < 1) {
+            // Obstacle is already partway through its journey
+            var delayMs = Math.round(fullDuration * progress);
+            // Calculate animation duration: same as new obstacles
+            var animationStartToBalloon = (screenWidth + obstacleWidth) - balloonLeft;
+            var totalAnimationDistance = screenWidth + (2 * obstacleWidth);
+            var animationDuration = Math.round(hours18 * (totalAnimationDistance / animationStartToBalloon));
+            obstacle.style.animation = 'obstacle-sweep ' + animationDuration + 'ms linear';
+            obstacle.style.animationDelay = '-' + delayMs + 'ms';
+            obstacle.style.left = '100%';
+          } else if (progress >= 1) {
+            // Obstacle has already passed - don't create it
+            return;
+          } else {
+            // Obstacle hasn't started yet (shouldn't happen, but handle it)
+            var animationStartToBalloon = (screenWidth + obstacleWidth) - balloonLeft;
+            var totalAnimationDistance = screenWidth + (2 * obstacleWidth);
+            var animationDuration = Math.round(hours18 * (totalAnimationDistance / animationStartToBalloon));
+            obstacle.style.animation = 'obstacle-sweep ' + animationDuration + 'ms linear';
+            obstacle.style.left = '100%';
+          }
+          obstacle.dataset.arrivalTime = String(calculatedArrivalTime);
         } else {
+          // New obstacle - calculate arrival time based on balloon position
+          if (!balloonEl) {
+            // Fallback if balloon not found
+            distanceToBalloon = screenWidth;
+            fullDuration = hours18;
+            calculatedArrivalTime = spawnTime + fullDuration;
+          } else {
+            var balloonRect = balloonEl.getBoundingClientRect();
+            var balloonLeft = balloonRect.left;
+            // Distance from right edge (where obstacle becomes visible) to balloon
+            distanceToBalloon = screenWidth - balloonLeft;
+            fullDuration = hours18; // Always exactly 18 hours
+            calculatedArrivalTime = spawnTime + fullDuration;
+          }
+          obstacle.dataset.arrivalTime = String(calculatedArrivalTime);
+          
           // Normal obstacle starting from right
-          obstacle.style.animation = 'obstacle-sweep ' + fullDuration + 'ms linear';
+          // CSS animation: from left: (100% + obstacleWidth) to left: -obstacleWidth
+          // Total animation distance: (screenWidth + obstacleWidth) - (-obstacleWidth) = screenWidth + 2*obstacleWidth
+          // Obstacle becomes visible when left edge reaches screenWidth (right edge of screen)
+          // Distance from visible point (screenWidth) to balloon (balloonLeft): screenWidth - balloonLeft
+          // This distance should take exactly 18 hours
+          // Animation distance from start to balloon: (screenWidth + obstacleWidth) - balloonLeft
+          // Animation distance from start to end: screenWidth + 2*obstacleWidth
+          // So: animationDuration = hours18 * (totalAnimationDistance / distanceFromStartToBalloon)
+          var animationStartToBalloon = (screenWidth + obstacleWidth) - balloonLeft;
+          var totalAnimationDistance = screenWidth + (2 * obstacleWidth);
+          var animationDuration = Math.round(hours18 * (totalAnimationDistance / animationStartToBalloon));
+          obstacle.style.animation = 'obstacle-sweep ' + animationDuration + 'ms linear';
           obstacle.style.left = '100%';
         }
         
         // Store current values on dataset as well (not used for render now)
         obstacle.dataset.time = '0';
-        obstacle.dataset.height = String(Math.round((height / topHalf.clientHeight) * 20));
+        obstacle.dataset.height = String(heightGameUnits);
         
         // Update info display
         function updateInfo() {
@@ -796,10 +1404,16 @@
         topHalf.appendChild(obstacle);
         obstacles.push(obstacle);
         
+        // Save state when obstacle is created (so it's persisted)
+        if (!isGameOver) {
+          saveGameState();
+        }
+        
         // Remove after animation completes
-        var durationToUse = initialProgress !== undefined && initialProgress > 0 
-          ? Math.round(fullDuration * (1 - initialProgress))
-          : fullDuration;
+        // Calculate time until obstacle leaves screen (arrival time + time to clear screen)
+        var timeToArrival = calculatedArrivalTime - spawnTime;
+        var timeToClearScreen = fullDuration - timeToArrival;
+        var durationToUse = timeToClearScreen > 0 ? timeToClearScreen : fullDuration;
         setTimeout(function(){
           clearInterval(infoInterval);
           if (obstacle.parentNode) {
@@ -815,9 +1429,32 @@
         if (!isGameOver && isRunning) {
           var now = Date.now();
           if (now >= nextSpawnTime) {
-            createObstacle();
-            // Next spawn: base interval + random offset
-            nextSpawnTime = now + baseInterval + (Math.random() * randomRange - randomRange/2);
+            // Only spawn if there are no obstacles currently spawning/approaching from the right
+            // Check if any obstacle is still outside view (on the right side, not yet visible)
+            var screenWidth = window.innerWidth;
+            var canSpawn = true;
+            for (var i = 0; i < obstacles.length; i++) {
+              var obs = obstacles[i];
+              if (obs && obs.parentNode && obs.isConnected) {
+                var rect = obs.getBoundingClientRect();
+                // If obstacle's left edge is still off-screen to the right, don't spawn another
+                // Obstacles start at left: 100% (screenWidth), so check if left > screenWidth * 0.95
+                if (rect.left >= screenWidth * 0.95) {
+                  canSpawn = false;
+                  break;
+                }
+              }
+            }
+            
+            if (canSpawn) {
+              createObstacle();
+              // Next spawn: minimum 2 hours + random additional time (up to 4 more hours)
+              var randomAdditional = Math.random() * maxAdditionalMs;
+              nextSpawnTime = now + minIntervalMs + randomAdditional;
+            } else {
+              // Check again soon if we can't spawn yet
+              nextSpawnTime = now + 60000; // Check again in 1 minute
+            }
           }
         }
         
@@ -827,11 +1464,56 @@
       function start() {
         if (!isRunning) {
           isRunning = true;
-          // Create initial obstacle that's 6 hours into its journey (6/18 = 1/3 progress)
-          // This means it has 12 hours remaining until it reaches the balloon
-          createObstacle(1/3); // 6 hours / 18 hours = 1/3 progress
-          // Schedule next obstacle spawn
-          nextSpawnTime = Date.now() + 1000; // Next obstacle after 1 second
+          // Create initial obstacle that's 6 hours into its journey
+          // Calculate arrival time: 12 hours from now (6 hours already passed, 12 remaining)
+          var now = Date.now();
+          var hours12 = 12 * 60 * 60 * 1000;
+          var initialArrivalTime = now + hours12;
+          
+          // Calculate dimensions for initial obstacle in game units
+          // Generate random height in game units (1-10)
+          var rand = Math.random();
+          var heightGameUnits;
+          if (rand < 0.6) {
+            // 60% chance: 4-8 (more probable)
+            heightGameUnits = Math.floor(4 + Math.random() * 5); // 4, 5, 6, 7, or 8
+          } else if (rand < 0.8) {
+            // 20% chance: 1-3 (less probable)
+            heightGameUnits = Math.floor(1 + Math.random() * 3); // 1, 2, or 3
+          } else {
+            // 20% chance: 9-10 (less probable)
+            heightGameUnits = Math.floor(9 + Math.random() * 2); // 9 or 10
+          }
+          
+          // Convert to pixels for width calculation
+          // Height range 0-20 maps to 90% of container height (height 20 is where 18 was)
+          var topHalf = document.querySelector('.top-half');
+          var topHalfHeight = topHalf.clientHeight;
+          var heightPx = Math.round((heightGameUnits / 20) * topHalfHeight * 0.9);
+          var width = Math.round(heightPx * 0.51);
+          
+          createObstacle(initialArrivalTime, heightGameUnits, width);
+          
+          // Schedule next obstacle spawn: minimum 2 hours + random additional time
+          var randomAdditional = Math.random() * maxAdditionalMs;
+          nextSpawnTime = now + minIntervalMs + randomAdditional;
+        }
+      }
+      
+      function resume(savedNextSpawnTime) {
+        // Resume without creating initial obstacle (for state restoration)
+        // savedNextSpawnTime should already be adjusted for elapsed time by loadGameState
+        if (!isRunning) {
+          isRunning = true;
+          if (savedNextSpawnTime) {
+            nextSpawnTime = savedNextSpawnTime;
+            // Don't create initial obstacle when resuming - obstacles should already exist or will spawn naturally
+          } else {
+            // Fallback: if no saved time, schedule next spawn with proper interval
+            var now = Date.now();
+            var randomAdditional = Math.random() * maxAdditionalMs;
+            nextSpawnTime = now + minIntervalMs + randomAdditional;
+          }
         }
       }
       
@@ -839,14 +1521,50 @@
         isRunning = false;
       }
       
+      function getNextSpawnTime() {
+        return nextSpawnTime;
+      }
+      
+      function getCurrentObstacles() {
+        // Return a copy of obstacles that are still in the DOM
+        return obstacles.slice().filter(function(o) { 
+          return o && o.parentNode && o.isConnected; 
+        });
+      }
+      
+      function restoreObstacles(obstaclesData, elapsedMs) {
+        if (!obstaclesData || !Array.isArray(obstaclesData)) return;
+        
+        var now = Date.now();
+        obstaclesData.forEach(function(obstacleData) {
+          if (!obstacleData) return;
+          
+          // Use arrivalTime if available (new format), otherwise skip (old format)
+          var arrivalTime = obstacleData.arrivalTime;
+          if (!arrivalTime) {
+            // Old format - skip these obstacles
+            return;
+          }
+          
+          // Only restore obstacles that haven't arrived yet
+          if (arrivalTime > now && obstacleData.height && obstacleData.width) {
+            createObstacle(arrivalTime, obstacleData.height, obstacleData.width);
+          }
+        });
+      }
+      
       // Start scheduling loop (always runs, but only spawns when isRunning is true)
       requestAnimationFrame(scheduleNext);
-      start(); // Start spawning initially (creates initial obstacle)
+      // Don't start automatically - let initialization code decide when to start/resume
       
       // Return control functions
       return {
         start: start,
-        stop: stop
+        resume: resume,
+        stop: stop,
+        getNextSpawnTime: getNextSpawnTime,
+        getCurrentObstacles: getCurrentObstacles,
+        restoreObstacles: restoreObstacles
       };
     })();
 
@@ -964,57 +1682,20 @@
     function completeTask(card) {
       if (!card) return;
       
-      // Move balloon based on difficulty, if present
-      var difficulty = (card.dataset && card.dataset.difficulty) ? card.dataset.difficulty : null;
-      if (difficulty) {
-        var delta = 0;
-        if (difficulty === 'easy') delta = 2;
-        else if (difficulty === 'medium') delta = 4;
-        else if (difficulty === 'difficult') delta = 6;
-        
-        // Smooth upward movement over 3 seconds (30% of original speed)
-        var targetLine = clampLine(currentBalloonLine - delta);
-        var startLine = currentBalloonLine;
-        var startTime = Date.now();
-        var duration = 3000; // ms
-        
-        function smoothMove() {
-          var elapsed = Date.now() - startTime;
-          var progress = Math.min(elapsed / duration, 1);
-          
-          // Ease-out curve for smooth deceleration
-          var eased = 1 - Math.pow(1 - progress, 3);
-          
-          currentBalloonLine = startLine + (targetLine - startLine) * eased;
-          updateBalloonPosition();
-          
-          if (progress < 1) {
-            requestAnimationFrame(smoothMove);
-          }
-        }
-        
-        requestAnimationFrame(smoothMove);
+      // If this is the demo task, mark it as done
+      if (card.dataset.taskId === 'demo') {
+        localStorage.setItem('lifted-demo-task-done', 'true');
       }
-
-      // Respawn base tasks after their configured interval
+      
+      // Store task data before removing card (needed for respawn logic)
+      var difficulty = (card.dataset && card.dataset.difficulty) ? card.dataset.difficulty : null;
       var respawnSeconds = card.dataset && card.dataset.respawnSeconds ? parseInt(card.dataset.respawnSeconds, 10) : NaN;
       var fullText = card.dataset.fullText || '';
       var titleEl = card.querySelector('.task-title');
       var label = fullText || (titleEl ? (titleEl.childNodes[0] && titleEl.childNodes[0].nodeValue ? titleEl.childNodes[0].nodeValue.trim() : titleEl.textContent.trim()) : 'Task');
-      // Clean label from truncation dots
-      label = label.replace(/\.\.\.$/, '');
+      label = label.replace(/\.\.\.$/, ''); // Clean label from truncation dots
       
-      if (!isNaN(respawnSeconds) && respawnSeconds > 0 && tasksList) {
-            var rid = setTimeout(function(){
-              // Recreate the card with same label/difficulty/respawn
-              var newCard = createTaskCard(label, difficulty, respawnSeconds);
-              tasksList.appendChild(newCard);
-              updateTasksEmptyState();
-            }, respawnSeconds * 1000);
-        baseRespawnTimeoutIds.add(rid);
-      }
-
-      // Cancel any pending timeout for this chosen task (if any)
+      // Cancel any pending timeout for this chosen task (if any) - do this first
       var pendingId = taskTimeouts.get(card);
       if (pendingId) {
         clearTimeout(pendingId);
@@ -1027,12 +1708,70 @@
         taskIntervals.delete(card);
         allIntervalIds.delete(pendingInterval);
       }
-
-      // Remove the card
-      card.remove();
       
-      // Update empty state
+      // Remove the card from DOM immediately (before saving state)
+      // This ensures the task won't be saved as ongoing
+      card.remove();
       updateTasksEmptyState();
+      
+      // Move balloon based on difficulty, if present
+      if (difficulty) {
+        var delta = 0;
+        if (difficulty === 'easy') delta = 2;
+        else if (difficulty === 'medium') delta = 4;
+        else if (difficulty === 'difficult') delta = 6;
+        
+        // Smooth upward movement over 3 seconds (30% of original speed)
+        var targetLine = clampLine(currentBalloonLine - delta);
+        var startLine = currentBalloonLine;
+        
+        // Immediately update the logical position to target (for saving)
+        // This ensures reloads restore to the correct final position
+        currentBalloonLine = targetLine;
+        saveGameState(); // Save immediately with target position and task removed
+        
+        // Animate the visual position smoothly
+        var startTime = Date.now();
+        var duration = 3000; // ms
+        var lineDifference = startLine - targetLine; // Positive value (going up)
+        
+        function smoothMove() {
+          var elapsed = Date.now() - startTime;
+          var progress = Math.min(elapsed / duration, 1);
+          
+          // Ease-out curve for smooth deceleration
+          var eased = 1 - Math.pow(1 - progress, 3);
+          
+          // Animate the visual offset from lineDifference to 0
+          balloonAnimationOffset = lineDifference * (1 - eased);
+          updateBalloonPosition();
+          
+          if (progress < 1) {
+            requestAnimationFrame(smoothMove);
+          } else {
+            // Animation completed - clear offset
+            balloonAnimationOffset = 0;
+            updateBalloonPosition();
+          }
+        }
+        
+        requestAnimationFrame(smoothMove);
+      } else {
+        // No difficulty change, but still save state immediately to remove task
+        saveGameState();
+      }
+
+      // Respawn base tasks after their configured interval
+      // Note: respawnSeconds, label, and difficulty are already stored above
+      if (!isNaN(respawnSeconds) && respawnSeconds > 0 && tasksList) {
+            var rid = setTimeout(function(){
+              // Recreate the card with same label/difficulty/respawn
+              var newCard = createTaskCard(label, difficulty, respawnSeconds);
+              tasksList.appendChild(newCard);
+              updateTasksEmptyState();
+            }, respawnSeconds * 1000);
+        baseRespawnTimeoutIds.add(rid);
+      }
       
       // Check if game over condition (balloon at max height)
       if (currentBalloonLine === 20) triggerGameOver();
@@ -1057,17 +1796,32 @@
           
           var targetLine = clampLine(currentBalloonLine - delta);
           var startLine = currentBalloonLine;
+          
+          // Immediately update the logical position to target (for saving)
+          // This ensures reloads restore to the correct final position
+          currentBalloonLine = targetLine;
+          saveGameState(); // Save immediately with target position
+          
+          // Animate the visual position smoothly
           var startTime = Date.now();
           var duration = 3000; // ms - 30% of original speed (3 seconds)
+          var lineDifference = startLine - targetLine; // Positive value (going up)
           
           function smoothMove() {
             var elapsed = Date.now() - startTime;
             var progress = Math.min(elapsed / duration, 1);
             var eased = 1 - Math.pow(1 - progress, 3);
-            currentBalloonLine = startLine + (targetLine - startLine) * eased;
+            
+            // Animate the visual offset from lineDifference to 0
+            balloonAnimationOffset = lineDifference * (1 - eased);
             updateBalloonPosition();
+            
             if (progress < 1) {
               requestAnimationFrame(smoothMove);
+            } else {
+              // Animation completed - clear offset
+              balloonAnimationOffset = 0;
+              updateBalloonPosition();
             }
           }
           requestAnimationFrame(smoothMove);
@@ -1088,8 +1842,11 @@
         
         // Check if game over condition
         if (currentBalloonLine === 20) triggerGameOver();
+        
+        // Save state after missed task completion
+        saveGameState();
       } else {
-        // Regular task card completion
+        // Regular task card completion (saveGameState is called in completeTask)
         completeTask(activeTaskCard);
       }
       
@@ -1515,12 +2272,14 @@
           var card = createTaskCard(text, difficulty, legacyRespawn, recurrenceInfo);
           if (tasksList) { tasksList.appendChild(card); } else { tasksContainer.appendChild(card); }
           updateTasksEmptyState();
+          saveGameState();
           closeCreate();
         } else {
           // Non-basic: add to the pool for that difficulty
           taskPools[difficulty].push({ text: text, seconds: seconds, difficulty: difficulty });
           // If chooser is open, update button states
           setTaskGroupButtonsState();
+          saveGameState();
           closeCreate();
         }
       });
@@ -1565,6 +2324,13 @@
           var seconds = taskDef.seconds;
           var dotsContainer = balloonEl ? balloonEl.querySelector('.balloon-dots') : null;
           var remaining = seconds;
+          
+          // Track task data for persistence
+          taskCardData.set(card, {
+            startTime: Date.now(),
+            timeoutSeconds: seconds
+          });
+          
           // Attach countdown badge to timer container on right side
           var timerContainer = card.querySelector('.task-timer-container');
           if (timerContainer) {
@@ -1601,15 +2367,18 @@
                 sandbag.src = './assets/graphics/Sandbag.svg';
                 sandbag.alt = ''; // Decorative, no alt text needed
                 sandbag.setAttribute('aria-hidden', 'true');
-                sandbag.dataset.label = label;
+                sandbag.dataset.label = taskDef.text;
                 if (difficulty) sandbag.dataset.difficulty = difficulty;
+                sandbag.dataset.sandbagId = 'sandbag-' + Date.now() + '-' + Math.random().toString(36).substr(2, 9);
                 dotsContainer.appendChild(sandbag);
               }
               balloonDotCount += 1;
+              saveGameState();
             }
           }, seconds * 1000);
           taskTimeouts.set(card, tid);
           allTimeoutIds.add(tid);
+          saveGameState();
         }
       });
     }
@@ -1710,9 +2479,30 @@
     }
 
     // Initialize existing task cards from HTML
+    // Only initializes tasks that exist in HTML but weren't restored from saved state
     function initExistingTaskCards() {
     var existingCards = document.querySelectorAll('.task-card');
+    var demoTaskDone = localStorage.getItem('lifted-demo-task-done') === 'true';
+    var tl = document.querySelector('.tasks-list');
+    
     existingCards.forEach(function(card) {
+      // Remove and skip demo task if it's already done
+      if (card.dataset.taskId === 'demo') {
+        if (demoTaskDone) {
+          // Remove demo task from HTML if it's done
+          if (card.parentNode) {
+            card.parentNode.removeChild(card);
+          }
+          return;
+        }
+        // Skip demo task if state was restored (it will be restored from saved state if needed)
+        if (stateWasRestored) {
+          if (card.parentNode) {
+            card.parentNode.removeChild(card);
+          }
+          return;
+        }
+      }
       var titleEl = card.querySelector('.task-title');
       if (titleEl && !card.dataset.fullText) {
         // Extract text - get the full text content
@@ -1733,12 +2523,18 @@
         // Truncate display text if needed
         if (fullText.length > 13) {
           var truncated = fullText.substring(0, 13) + '...';
-          // Update the first text node
-          titleEl.childNodes.forEach(function(node) {
-            if (node.nodeType === 3) { // Text node
-              node.textContent = truncated;
-            }
-          });
+          // Replace all text content with truncated version
+          // First, save badge if it exists
+          var badgeEl = titleEl.querySelector('.task-badge');
+          var badgeClone = badgeEl ? badgeEl.cloneNode(true) : null;
+          // Clear and rebuild
+          titleEl.innerHTML = '';
+          titleEl.textContent = truncated;
+          // Add badge back if it existed
+          if (badgeClone) {
+            titleEl.appendChild(document.createTextNode(' '));
+            titleEl.appendChild(badgeClone);
+          }
         }
         
         // Add timer container if not present
@@ -1786,11 +2582,22 @@
             allIntervalIds.add(iid);
           }
           
+          // Track task data for persistence
+          taskCardData.set(card, {
+            startTime: Date.now(),
+            timeoutSeconds: timeoutSeconds
+          });
+          
           // Set timeout to add dot and remove card
           var fullText = card.dataset.fullText || fullText;
           var difficulty = card.dataset.difficulty || null;
+          var isDemoTask = card.dataset.taskId === 'demo';
           var tid = setTimeout(function(){
             if (card.isConnected) {
+              // Mark demo task as done when it times out
+              if (isDemoTask) {
+                localStorage.setItem('lifted-demo-task-done', 'true');
+              }
               card.remove();
               updateTasksEmptyState();
               if (dotsContainer) {
@@ -1806,6 +2613,7 @@
                 dotsContainer.appendChild(sandbag);
               }
               balloonDotCount += 1;
+              saveGameState();
             }
           }, timeoutSeconds * 1000);
           taskTimeouts.set(card, tid);
@@ -1816,7 +2624,27 @@
     }
     
     // Initialize existing task cards after all setup is done
-    initExistingTaskCards();
+    // Only if no state was restored (state restoration already handles tasks)
+    var stateWasRestored = false;
+    
+    // Try to load saved game state, otherwise start fresh
+    var savedState = loadGameState();
+    if (savedState && restoreGameState(savedState)) {
+      // Game state restored successfully
+      stateWasRestored = true;
+      saveGameState();
+    } else {
+      // No saved state, start fresh
+      // Constant descent: +1 line (down) every 10 seconds
+      restartDescent();
+      // Start obstacle spawning (creates initial obstacle)
+      if (obstacleSpawnState) {
+        obstacleSpawnState.start();
+      }
+      // Initialize existing task cards from HTML (like demo task)
+      initExistingTaskCards();
+      saveGameState();
+    }
     
     // Update empty state after initialization
     updateTasksEmptyState();

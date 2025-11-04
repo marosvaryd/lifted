@@ -733,8 +733,8 @@ fieldset.segmented[aria-label="Time unit"] { grid-template-columns: repeat(2, 1f
   aspect-ratio: var(--balloon-aspect, 3 / 4); /* taller than wide */
   position: absolute;
   left: calc(env(safe-area-inset-left) + 16px);
-  top: 0;
-  transform: translateY(-50%);
+  /* Bottom positioning set via JavaScript */
+  /* Bottom of balloon represents altitude, not center */
 }
 
 .balloon-image {
@@ -802,6 +802,35 @@ fieldset.segmented[aria-label="Time unit"] { grid-template-columns: repeat(2, 1f
   color: #0c1b3c;
   background: #cde2ff;
   box-shadow: 0 2px 8px rgba(0,0,0,0.2), inset 0 0 0 1px rgba(255,255,255,0.6);
+  cursor: pointer;
+  user-select: none;
+}
+
+.height-reference-lines {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  pointer-events: none;
+  z-index: 5;
+}
+
+.height-reference-line {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 1px;
+  background: rgba(255, 255, 255, 0.15);
+}
+
+.height-reference-label {
+  position: absolute;
+  left: calc(env(safe-area-inset-left) + 8px);
+  font-size: 10px;
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.4);
+  transform: translateY(-50%);
 }
 
 /* Ground obstacle moving right -> left along the divider */

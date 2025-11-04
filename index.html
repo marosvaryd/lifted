@@ -31,7 +31,10 @@
           <img src="./assets/graphics/Balloon.svg" alt="Balloon" class="balloon-image">
           <div class="balloon-dots" aria-hidden="true"></div>
         </div>
-        <div class="altitude-indicator" aria-live="polite" aria-label="Altitude">10</div>
+        <div class="altitude-indicator" aria-live="polite" aria-label="Altitude" data-altitude-toggle>10</div>
+        <div class="height-reference-lines" data-height-lines hidden aria-hidden="true">
+          <!-- Height lines will be dynamically generated here -->
+        </div>
       </section>
       <section class="bottom-half" aria-label="Bottom half">
         <button class="choose-btn" type="button" aria-label="Choose new task">Choose new task</button>
