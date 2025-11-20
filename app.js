@@ -4,14 +4,15 @@
     // Apply configurable globals if present
     try {
       var rootStyle = document.documentElement.style;
-      if (window.AppConfig && window.AppConfig.balloon) {
-        var cfg = window.AppConfig.balloon;
-        if (cfg.width) rootStyle.setProperty('--balloon-width', String(cfg.width));
-        if (cfg.aspectRatio) rootStyle.setProperty('--balloon-aspect', String(cfg.aspectRatio));
-        if (typeof cfg.scale === 'number') {
-          rootStyle.setProperty('--balloon-scale', String(cfg.scale));
-        }
-      }
+      // Balloon size is now fixed at 96px for 1080px phone, config ignored
+      // if (window.AppConfig && window.AppConfig.balloon) {
+      //   var cfg = window.AppConfig.balloon;
+      //   if (cfg.width) rootStyle.setProperty('--balloon-width', String(cfg.width));
+      //   if (cfg.aspectRatio) rootStyle.setProperty('--balloon-aspect', String(cfg.aspectRatio));
+      //   if (typeof cfg.scale === 'number') {
+      //     rootStyle.setProperty('--balloon-scale', String(cfg.scale));
+      //   }
+      // }
 
       // Obstacle label offsets (exposed via CSS vars)
       if (window.AppConfig && window.AppConfig.obstacles) {
@@ -44,12 +45,12 @@
       var bgWidth = 470 * bgScale;
       
       // Calculate background animation durations based on obstacle speed
-      // Obstacle takes 18 hours to cross screen (one artboard width)
+      // Obstacle takes 16 hours to travel 333px on a 360px CSS width screen
       // Background speeds are relative: BG1 slower than obstacle, BG2 slower, BG3 slowest
-      var screenWidth = window.innerWidth;
-      var hours18 = 18 * 60 * 60 * 1000; // 18 hours in milliseconds
+      var SCREEN_WIDTH = 360; // Fixed CSS pixels (360px, not physical 1080px)
+      var hours16 = 16 * 60 * 60 * 1000; // 16 hours in milliseconds
       // Base obstacle duration for one artboard width (470px scaled)
-      var baseObstacleDuration = Math.round(hours18 * (bgWidth / screenWidth));
+      var baseObstacleDuration = Math.round(hours16 * (bgWidth / 333));
       
       // BG1: 12/10 ratio (was 12s vs 10s obstacle) = 1.2x slower
       // BG2: 15/10 ratio = 1.5x slower
@@ -728,6 +729,12 @@
         heightLinesContainer.hidden = !heightLinesVisible;
         heightLinesContainer.setAttribute('aria-hidden', !heightLinesVisible);
       }
+      // Toggle centerline visibility
+      var centerline = document.querySelector('[data-centerline]');
+      if (centerline) {
+        centerline.hidden = !heightLinesVisible;
+        centerline.setAttribute('aria-hidden', !heightLinesVisible);
+      }
       // Update lines position when toggled
       if (heightLinesVisible) {
         createHeightLines();
@@ -1189,10 +1196,10 @@
       
       var obstacles = [];
       var nextSpawnTime = 0;
-      // Spawning intervals: minimum 2 hours, random additional time
-      var minIntervalHours = 2; // Minimum 2 hours between obstacles
+      // Spawning intervals: minimum 4 hours, random additional up to 10 hours
+      var minIntervalHours = 4; // Minimum 4 hours between obstacles
       var minIntervalMs = minIntervalHours * 60 * 60 * 1000;
-      var maxAdditionalHours = 4; // Up to 4 additional hours randomly
+      var maxAdditionalHours = 6; // Up to 6 additional hours randomly (4 + 6 = 10 max)
       var maxAdditionalMs = maxAdditionalHours * 60 * 60 * 1000;
       var isRunning = false;
       
@@ -1266,94 +1273,61 @@
         heightLabel.textContent = String(heightGameUnits);
         obstacle.appendChild(heightLabel);
 
-        // Calculate animation: obstacle should take exactly 18 hours from visible to balloon
-        // Distance: from right edge of screen (where obstacle becomes visible) to balloon
-        var screenWidth = window.innerWidth;
-        var obstacleWidth = width; // Use the calculated obstacle width
-        var hours18 = 18 * 60 * 60 * 1000; // 18 hours in milliseconds
+        // Fixed pixel animation for 360px CSS width
+        // Balloon center is at 27px, obstacles spawn at 360px (right edge)
+        // Distance from spawn to balloon: 333px (CSS pixels)
+        // Speed: 333px in 16 hours
+        var BALLOON_CENTER_X = 27; // Fixed position (CSS pixels)
+        var SCREEN_WIDTH = 360; // Fixed CSS pixels (not physical 1080px)
+        var DISTANCE_TO_BALLOON = SCREEN_WIDTH - BALLOON_CENTER_X; // 333px
+        var hours16 = 16 * 60 * 60 * 1000; // 16 hours in milliseconds
+        
+        // Animation goes from 360px to -67px (total 427px in CSS pixels)
+        var ANIMATION_START_X = 360;
+        var ANIMATION_END_X = -67;
+        var TOTAL_ANIMATION_DISTANCE = ANIMATION_START_X - ANIMATION_END_X; // 427px
+        
+        // Time to travel 333px is 16 hours, so time to travel total animation distance is:
+        var animationDuration = Math.round(hours16 * (TOTAL_ANIMATION_DISTANCE / DISTANCE_TO_BALLOON));
         
         // Calculate spawn time and arrival time
         var spawnTime = Date.now();
         var calculatedArrivalTime;
-        var distanceToBalloon;
-        var fullDuration;
         
         if (arrivalTime) {
           // Obstacle is being restored - use saved arrival time
           calculatedArrivalTime = arrivalTime;
           
-          // Calculate distance based on saved arrival time
-          // We need to know where balloon was when obstacle was created
-          // For restored obstacles, we'll calculate based on current balloon position
-          if (!balloonEl) {
-            // Fallback if balloon not found
-            distanceToBalloon = screenWidth;
-            fullDuration = hours18;
-          } else {
-            var balloonRect = balloonEl.getBoundingClientRect();
-            var balloonLeft = balloonRect.left;
-            // Distance from right edge (where obstacle becomes visible) to balloon
-            distanceToBalloon = screenWidth - balloonLeft;
-            fullDuration = hours18; // Always exactly 18 hours
-          }
-          
           var timeUntilArrival = arrivalTime - spawnTime;
-          var progress = 1 - (timeUntilArrival / fullDuration);
+          var progress = 1 - (timeUntilArrival / hours16);
           progress = Math.max(0, Math.min(1, progress));
           
-          if (progress > 0 && progress < 1) {
-            // Obstacle is already partway through its journey
-            var delayMs = Math.round(fullDuration * progress);
-            // Calculate animation duration: same as new obstacles
-            var animationStartToBalloon = (screenWidth + obstacleWidth) - balloonLeft;
-            var totalAnimationDistance = screenWidth + (2 * obstacleWidth);
-            var animationDuration = Math.round(hours18 * (totalAnimationDistance / animationStartToBalloon));
-            obstacle.style.animation = 'obstacle-sweep ' + animationDuration + 'ms linear';
-            obstacle.style.animationDelay = '-' + delayMs + 'ms';
-            obstacle.style.left = '100%';
-          } else if (progress >= 1) {
+          if (progress >= 1) {
             // Obstacle has already passed - don't create it
             return;
-          } else {
-            // Obstacle hasn't started yet (shouldn't happen, but handle it)
-            var animationStartToBalloon = (screenWidth + obstacleWidth) - balloonLeft;
-            var totalAnimationDistance = screenWidth + (2 * obstacleWidth);
-            var animationDuration = Math.round(hours18 * (totalAnimationDistance / animationStartToBalloon));
+          }
+          
+          if (progress > 0) {
+            // Obstacle is already partway through its journey
+            var delayMs = Math.round(animationDuration * progress);
             obstacle.style.animation = 'obstacle-sweep ' + animationDuration + 'ms linear';
-            obstacle.style.left = '100%';
+            obstacle.style.animationDelay = '-' + delayMs + 'ms';
+            obstacle.style.left = ANIMATION_START_X + 'px';
+          } else {
+            // Obstacle hasn't started yet
+            obstacle.style.animation = 'obstacle-sweep ' + animationDuration + 'ms linear';
+            obstacle.style.left = ANIMATION_START_X + 'px';
           }
           obstacle.dataset.arrivalTime = String(calculatedArrivalTime);
         } else {
-          // New obstacle - calculate arrival time based on balloon position
-          if (!balloonEl) {
-            // Fallback if balloon not found
-            distanceToBalloon = screenWidth;
-            fullDuration = hours18;
-            calculatedArrivalTime = spawnTime + fullDuration;
-          } else {
-            var balloonRect = balloonEl.getBoundingClientRect();
-            var balloonLeft = balloonRect.left;
-            // Distance from right edge (where obstacle becomes visible) to balloon
-            distanceToBalloon = screenWidth - balloonLeft;
-            fullDuration = hours18; // Always exactly 18 hours
-            calculatedArrivalTime = spawnTime + fullDuration;
-          }
+          // New obstacle - calculate arrival time
+          // Time from spawn to balloon is always 16 hours
+          calculatedArrivalTime = spawnTime + hours16;
           obstacle.dataset.arrivalTime = String(calculatedArrivalTime);
           
-          // Normal obstacle starting from right
-          // CSS animation: from left: (100% + obstacleWidth) to left: -obstacleWidth
-          // Total animation distance: (screenWidth + obstacleWidth) - (-obstacleWidth) = screenWidth + 2*obstacleWidth
-          // Obstacle becomes visible when left edge reaches screenWidth (right edge of screen)
-          // Distance from visible point (screenWidth) to balloon (balloonLeft): screenWidth - balloonLeft
-          // This distance should take exactly 18 hours
-          // Animation distance from start to balloon: (screenWidth + obstacleWidth) - balloonLeft
-          // Animation distance from start to end: screenWidth + 2*obstacleWidth
-          // So: animationDuration = hours18 * (totalAnimationDistance / distanceFromStartToBalloon)
-          var animationStartToBalloon = (screenWidth + obstacleWidth) - balloonLeft;
-          var totalAnimationDistance = screenWidth + (2 * obstacleWidth);
-          var animationDuration = Math.round(hours18 * (totalAnimationDistance / animationStartToBalloon));
+          // Start animation from right edge
           obstacle.style.animation = 'obstacle-sweep ' + animationDuration + 'ms linear';
-          obstacle.style.left = '100%';
+          obstacle.style.left = ANIMATION_START_X + 'px';
         }
         
         // Store current values on dataset as well (not used for render now)
@@ -1368,14 +1342,10 @@
           var balloonRect = balloonEl ? balloonEl.getBoundingClientRect() : null;
           
           if (balloonRect) {
-            // Calculate time until collision (assuming balloon stays at current altitude)
-            // Obstacle speed: screen width in 18 hours
-            var screenWidth = window.innerWidth;
-            var hours18 = 18 * 60 * 60 * 1000; // 18 hours in milliseconds
-            var speed = screenWidth / hours18; // pixels per ms
-            
-            var distance = obstacleRect.left - balloonRect.right;
-            var timeToCollisionMs = Math.max(0, distance / speed);
+            // Calculate time until collision based on saved arrival time
+            var arrivalTime = parseInt(obstacle.dataset.arrivalTime, 10);
+            var currentTime = Date.now();
+            var timeToCollisionMs = Math.max(0, arrivalTime - currentTime);
             var timeToCollisionHours = timeToCollisionMs / (60 * 60 * 1000);
             
             // Format as hours and minutes
@@ -1412,8 +1382,8 @@
         // Remove after animation completes
         // Calculate time until obstacle leaves screen (arrival time + time to clear screen)
         var timeToArrival = calculatedArrivalTime - spawnTime;
-        var timeToClearScreen = fullDuration - timeToArrival;
-        var durationToUse = timeToClearScreen > 0 ? timeToClearScreen : fullDuration;
+        var timeToClearScreen = animationDuration - timeToArrival;
+        var durationToUse = timeToClearScreen > 0 ? timeToClearScreen : animationDuration;
         setTimeout(function(){
           clearInterval(infoInterval);
           if (obstacle.parentNode) {
@@ -1431,15 +1401,15 @@
           if (now >= nextSpawnTime) {
             // Only spawn if there are no obstacles currently spawning/approaching from the right
             // Check if any obstacle is still outside view (on the right side, not yet visible)
-            var screenWidth = window.innerWidth;
+            var SCREEN_WIDTH = 360; // Fixed CSS pixels (not physical 1080px)
             var canSpawn = true;
             for (var i = 0; i < obstacles.length; i++) {
               var obs = obstacles[i];
               if (obs && obs.parentNode && obs.isConnected) {
                 var rect = obs.getBoundingClientRect();
                 // If obstacle's left edge is still off-screen to the right, don't spawn another
-                // Obstacles start at left: 100% (screenWidth), so check if left > screenWidth * 0.95
-                if (rect.left >= screenWidth * 0.95) {
+                // Obstacles start at left: 360px, so check if left > 342px (95% of screen)
+                if (rect.left >= SCREEN_WIDTH * 0.95) {
                   canSpawn = false;
                   break;
                 }
@@ -1448,7 +1418,7 @@
             
             if (canSpawn) {
               createObstacle();
-              // Next spawn: minimum 2 hours + random additional time (up to 4 more hours)
+              // Next spawn: minimum 4 hours + random additional time (up to 10 hours total)
               var randomAdditional = Math.random() * maxAdditionalMs;
               nextSpawnTime = now + minIntervalMs + randomAdditional;
             } else {
@@ -1464,39 +1434,49 @@
       function start() {
         if (!isRunning) {
           isRunning = true;
-          // Create initial obstacle that's 6 hours into its journey
-          // Calculate arrival time: 12 hours from now (6 hours already passed, 12 remaining)
           var now = Date.now();
-          var hours12 = 12 * 60 * 60 * 1000;
-          var initialArrivalTime = now + hours12;
-          
-          // Calculate dimensions for initial obstacle in game units
-          // Generate random height in game units (1-10)
-          var rand = Math.random();
-          var heightGameUnits;
-          if (rand < 0.6) {
-            // 60% chance: 4-8 (more probable)
-            heightGameUnits = Math.floor(4 + Math.random() * 5); // 4, 5, 6, 7, or 8
-          } else if (rand < 0.8) {
-            // 20% chance: 1-3 (less probable)
-            heightGameUnits = Math.floor(1 + Math.random() * 3); // 1, 2, or 3
-          } else {
-            // 20% chance: 9-10 (less probable)
-            heightGameUnits = Math.floor(9 + Math.random() * 2); // 9 or 10
-          }
-          
-          // Convert to pixels for width calculation
-          // Height range 0-20 maps to 90% of container height (height 20 is where 18 was)
           var topHalf = document.querySelector('.top-half');
           var topHalfHeight = topHalf.clientHeight;
-          var heightPx = Math.round((heightGameUnits / 20) * topHalfHeight * 0.9);
-          var width = Math.round(heightPx * 0.51);
           
-          createObstacle(initialArrivalTime, heightGameUnits, width);
+          // Helper function to create an obstacle with random height
+          function createRandomObstacle(arrivalTime) {
+            var rand = Math.random();
+            var heightGameUnits;
+            if (rand < 0.6) {
+              // 60% chance: 4-8 (more probable)
+              heightGameUnits = Math.floor(4 + Math.random() * 5); // 4, 5, 6, 7, or 8
+            } else if (rand < 0.8) {
+              // 20% chance: 1-3 (less probable)
+              heightGameUnits = Math.floor(1 + Math.random() * 3); // 1, 2, or 3
+            } else {
+              // 20% chance: 9-10 (less probable)
+              heightGameUnits = Math.floor(9 + Math.random() * 2); // 9 or 10
+            }
+            
+            // Convert to pixels for width calculation
+            var heightPx = Math.round((heightGameUnits / 20) * topHalfHeight * 0.9);
+            var width = Math.round(heightPx * 0.51);
+            
+            createObstacle(arrivalTime, heightGameUnits, width);
+          }
           
-          // Schedule next obstacle spawn: minimum 2 hours + random additional time
+          // Create 3 initial obstacles at different distances to populate the horizon
+          // Obstacle 1: at 6 hours distance
+          var hours6 = 6 * 60 * 60 * 1000;
+          createRandomObstacle(now + hours6);
+          
+          // Obstacle 2: at 10 hours distance (6 + 4)
+          var hours10 = 10 * 60 * 60 * 1000;
+          createRandomObstacle(now + hours10);
+          
+          // Obstacle 3: at 14 hours distance (6 + 4 + 4)
+          var hours14 = 14 * 60 * 60 * 1000;
+          createRandomObstacle(now + hours14);
+          
+          // Schedule next obstacle spawn: minimum 4 hours + random additional time (up to 10 hours total)
+          // Start from the last obstacle's time
           var randomAdditional = Math.random() * maxAdditionalMs;
-          nextSpawnTime = now + minIntervalMs + randomAdditional;
+          nextSpawnTime = now + hours14 + minIntervalMs + randomAdditional;
         }
       }
       
@@ -1761,7 +1741,7 @@
         saveGameState();
       }
 
-      // Respawn base tasks after their configured interval
+      // Respawn base tasks after their configured interval (legacy respawnSeconds)
       // Note: respawnSeconds, label, and difficulty are already stored above
       if (!isNaN(respawnSeconds) && respawnSeconds > 0 && tasksList) {
             var rid = setTimeout(function(){
@@ -1771,6 +1751,63 @@
               updateTasksEmptyState();
             }, respawnSeconds * 1000);
         baseRespawnTimeoutIds.add(rid);
+      }
+      
+      // Handle new recurrence system
+      var recurrenceData = card.dataset.recurrence;
+      if (recurrenceData && tasksList) {
+        try {
+          var recurrenceInfo = JSON.parse(recurrenceData);
+          var now = new Date();
+          var nextOccurrence = null;
+          
+          if (recurrenceInfo.type === 'hours') {
+            // Recur every N hours
+            var hours = parseInt(recurrenceInfo.value, 10) || 1;
+            nextOccurrence = new Date(now.getTime() + hours * 60 * 60 * 1000);
+          } else if (recurrenceInfo.type === 'days') {
+            // Recur daily at midnight
+            nextOccurrence = new Date(now);
+            nextOccurrence.setHours(24, 0, 0, 0); // Next midnight
+          } else if (recurrenceInfo.type === 'weeks') {
+            // Recur on specific weekday
+            var targetDay = parseInt(recurrenceInfo.value, 10);
+            nextOccurrence = new Date(now);
+            nextOccurrence.setHours(0, 0, 0, 0);
+            var currentDay = nextOccurrence.getDay();
+            var daysUntilTarget = (targetDay - currentDay + 7) % 7;
+            if (daysUntilTarget === 0) daysUntilTarget = 7; // If today, schedule for next week
+            nextOccurrence.setDate(nextOccurrence.getDate() + daysUntilTarget);
+          } else if (recurrenceInfo.type === 'months') {
+            // Recur on specific day of month
+            nextOccurrence = new Date(now);
+            nextOccurrence.setHours(0, 0, 0, 0);
+            if (recurrenceInfo.value === 'last') {
+              // Last day of next month
+              nextOccurrence.setMonth(nextOccurrence.getMonth() + 1, 0);
+            } else {
+              var targetDate = parseInt(recurrenceInfo.value, 10);
+              nextOccurrence.setDate(targetDate);
+              if (nextOccurrence <= now) {
+                nextOccurrence.setMonth(nextOccurrence.getMonth() + 1);
+              }
+            }
+          }
+          
+          if (nextOccurrence) {
+            var delayMs = nextOccurrence.getTime() - now.getTime();
+            var rid = setTimeout(function(){
+              // Recreate the card with same label/difficulty/recurrence
+              var newCard = createTaskCard(label, difficulty, null, recurrenceInfo);
+              tasksList.appendChild(newCard);
+              updateTasksEmptyState();
+              saveGameState();
+            }, delayMs);
+            baseRespawnTimeoutIds.add(rid);
+          }
+        } catch (e) {
+          console.error('Failed to parse recurrence data:', e);
+        }
       }
       
       // Check if game over condition (balloon at max height)

@@ -728,11 +728,11 @@ fieldset.segmented[aria-label="Time unit"] { grid-template-columns: repeat(2, 1f
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  --balloon-base-width: var(--balloon-width, clamp(96px, 36vw, 220px));
-  width: calc(var(--balloon-base-width) * var(--balloon-scale, 1));
-  aspect-ratio: var(--balloon-aspect, 3 / 4); /* taller than wide */
+  width: 96px; /* Fixed visual size */
+  aspect-ratio: 3 / 4; /* taller than wide */
   position: absolute;
-  left: calc(env(safe-area-inset-left) + 16px);
+  /* Horizontal center at 27px from left: left = 27px - (width / 2) */
+  left: calc(27px - 48px); /* 48px is half of 96px */
   /* Bottom positioning set via JavaScript */
   /* Bottom of balloon represents altitude, not center */
 }
@@ -750,12 +750,12 @@ fieldset.segmented[aria-label="Time unit"] { grid-template-columns: repeat(2, 1f
   /* Sandbag positioning: use CSS variables for easy adjustment */
   /* Default: right side, near bottom of basket */
   /* To position on left: set --sandbag-right to 0 and --sandbag-left to desired offset */
-  --sandbag-right: 20px; /* Distance from right edge (0 to position on left) */
-  --sandbag-left: 35px; /* Distance from left edge (0 to position on right) */
+  --sandbag-right: 20px; /* Distance from right edge */
+  --sandbag-left: 35px; /* Distance from left edge */
   --sandbag-vertical-offset: -20px; /* Distance from bottom of balloon */
   --sandbag-spacing: 4px; /* Space between sandbags */
-  --sandbag-width: calc(7.8px * var(--balloon-scale, 1)); /* Scale with balloon */
-  --sandbag-height: calc(29.2px * var(--balloon-scale, 1)); /* Scale with balloon */
+  --sandbag-width: 11.7px; /* Fixed visual size (7.8px * 1.5 scale) */
+  --sandbag-height: 43.8px; /* Fixed visual size (29.2px * 1.5 scale) */
   
   /* Apply positioning */
   right: var(--sandbag-right);
@@ -833,14 +833,32 @@ fieldset.segmented[aria-label="Time unit"] { grid-template-columns: repeat(2, 1f
   transform: translateY(-50%);
 }
 
+.balloon-centerline {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 27px; /* Balloon center position (BALLOON_CENTER_X) */
+  width: 1px;
+  background: repeating-linear-gradient(
+    to bottom,
+    rgba(255, 255, 255, 0.3) 0px,
+    rgba(255, 255, 255, 0.3) 4px,
+    transparent 4px,
+    transparent 8px
+  );
+  pointer-events: none;
+  z-index: 6; /* Above height lines (5) but below balloon (10) */
+}
+
 /* Ground obstacle moving right -> left along the divider */
+/* Fixed pixel animation for 360px CSS width: from 360px to -67px (off left edge) */
 @keyframes obstacle-sweep {
-  from { left: calc(100% + var(--obstacle-size, 28px)); }
-  to { left: calc(-1 * var(--obstacle-size, 28px)); }
+  from { left: 360px; }
+  to { left: -67px; }
 }
 
 .ground-obstacle {
-  --obstacle-size: 28px;
+  --obstacle-size: 28px; /* Fixed visual size */
   position: absolute;
   bottom: 0; /* sits on the ground (divider) */
   /* Width and height are set dynamically in JavaScript based on random scaling */
@@ -866,7 +884,7 @@ fieldset.segmented[aria-label="Time unit"] { grid-template-columns: repeat(2, 1f
   top: 0;
   left: 50%;
   transform: translateX(-50%);
-  font-size: 10px;
+  font-size: 10px; /* Base label font size */
   color: #ffffff;
   font-weight: 700;
   text-align: center;
@@ -878,11 +896,11 @@ fieldset.segmented[aria-label="Time unit"] { grid-template-columns: repeat(2, 1f
 }
 
 .ground-obstacle .label-time {
-  margin-top: calc(-1 * var(--obstacle-label-time, 10px));
+  margin-top: calc(-1 * var(--obstacle-label-time, 10px)); /* Default: 10px */
 }
 
 .ground-obstacle .label-height {
-  margin-top: calc(-1 * var(--obstacle-label-height, 32px));
+  margin-top: calc(-1 * var(--obstacle-label-height, 32px)); /* Default: 32px */
   font-size: 14px; /* Bigger than time label */
   font-weight: 800; /* Extra bold for differentiation */
 }

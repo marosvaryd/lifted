@@ -10,7 +10,7 @@ window.AppConfig = {
     scale: 1.5,
   },
   obstacles: {
-    // Offsets (in px) to position labels above obstacles
+    // Offsets (in pixels) to position labels above obstacles
     labelTimeOffsetPx: 10,     // distance above top for time label
     labelHeightOffsetPx: 32    // distance above top for height label
   },
